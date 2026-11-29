@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, ChevronDown, Check, Wind, Scissors, Ruler } from "lucide-react";
-import { addItem, StockData, Source, STATUS_COLOUR } from "@/lib/stock";
+import { addItem, addOrder, StockData, Source, STATUS_COLOUR } from "@/lib/stock";
 import { BatchPill } from "./ui";
 import s from "./stock.module.css";
 
@@ -21,28 +21,30 @@ const NEEDS = [
 
 type Form = {
   name: string; brand: string; category_id: string | null;
-  paid: string; non_gbp_fee: string; purchase_fee: string; bought_on: string; link: string; item_cost: string;
+  site_yen: string; pieces: string; bought_on: string; link: string; item_cost: string;
   needs: { steam: boolean; repair: boolean; measure: boolean };
 };
 const EMPTY: Form = {
-  name: "", brand: "", category_id: null, paid: "", non_gbp_fee: "", purchase_fee: "", bought_on: "", link: "", item_cost: "",
+  name: "", brand: "", category_id: null, site_yen: "", pieces: "1", bought_on: "", link: "", item_cost: "",
   needs: { steam: false, repair: false, measure: true }, // Measure ticked by default (Eryk, 26 Nov)
 };
 /** "£6.58", "6.58" or "" → 6.58 / null */
-const money = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
+const money = (v: string) => { const n = parseFloat(v.replace(/[£¥,\s]/g, "")); return Number.isFinite(n) ? n : null; };
 
 export function AddStockDialog({ data, onClose, onAdded }: {
   data: StockData;
   onClose: () => void;
-  onAdded: (code: string, another: boolean) => void;
+  onAdded: (another: boolean) => void;
 }) {
   const [src, setSrc] = useState<Source>("imported");
   const [f, setF] = useState<Form>(EMPTY);
   const [catOpen, setCatOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // After Add: the new code, and the batch it went into (imported only).
-  const [added, setAdded] = useState<{ code: string; batch: number | null } | null>(null);
+  // After Add: just a confirmation, no code (Eryk, 27 Nov), and the batch it went into (imported only).
+  const [added, setAdded] = useState<{ batch: number | null } | null>(null);
+  // Imported: "Add another" keeps the next order on the same bank payment.
+  const [paymentId, setPaymentId] = useState<string | null>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [more, setMore] = useState(false);
 
@@ -52,6 +54,8 @@ export function AddStockDialog({ data, onClose, onAdded }: {
   const [catPos, setCatPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }));
+  // Add waits until what's needed is filled in (imported: a site price and whole pieces), so no message pushes the pop-up taller.
+  const ready = !!f.name.trim() && (src !== "imported" || ((money(f.site_yen) ?? 0) > 0 && Number.isInteger(Number(f.pieces)) && Number(f.pieces) >= 1));
 
   // The batch new imports go into: the collecting one, or the number it will get.
   const collecting = data.batches.find((b) => b.status === "collecting");
@@ -59,8 +63,7 @@ export function AddStockDialog({ data, onClose, onAdded }: {
   const categories = data.categories.filter((c) => c.active);
   const catName = categories.find((c) => c.id === f.category_id)?.name;
 
-  // One size for every source: the Donated form's, measured on this screen.
-  // Longer forms scroll between the fixed header and buttons.
+  // One size for every source: the Imported form's (the longest), measured on this screen, so nothing hides under the fade.
   useLayoutEffect(() => {
     const measure = () => { if (measureRef.current) setHeight(measureRef.current.offsetHeight); };
     measure();
@@ -92,18 +95,20 @@ export function AddStockDialog({ data, onClose, onAdded }: {
   };
 
   const save = async (another: boolean) => {
-    if (!f.name.trim() || saving) return;
+    if (!ready || saving) return;
+    const yen = money(f.site_yen), pieces = Number(f.pieces);
     setSaving(true);
     setError(null);
     try {
-      const code = await addItem({
-        source: src, name: f.name, brand: f.brand, category_id: f.category_id,
-        paid: money(f.paid), non_gbp_fee: money(f.non_gbp_fee), purchase_fee: money(f.purchase_fee), bought_on: f.bought_on, link: f.link,
-        item_cost: money(f.item_cost), needs: f.needs,
-      });
-      onAdded(code, another);
+      if (src === "imported") {
+        const r = await addOrder({ name: f.name, brand: f.brand, category_id: f.category_id, site_yen: Math.round(yen!), pieces, bought_on: f.bought_on, link: f.link }, paymentId);
+        setPaymentId(another ? r.paymentId : null);
+      } else {
+        await addItem({ source: src, name: f.name, brand: f.brand, category_id: f.category_id, bought_on: f.bought_on, item_cost: money(f.item_cost), needs: f.needs });
+      }
+      onAdded(another);
       if (another) { setF(EMPTY); scrollRef.current?.scrollTo({ top: 0 }); }
-      else setAdded({ code, batch: src === "imported" ? batchNo : null });
+      else setAdded({ batch: src === "imported" ? batchNo : null });
     } catch (e: any) {
       setError(e?.message || "Couldn't add it.");
     } finally {
@@ -118,7 +123,7 @@ export function AddStockDialog({ data, onClose, onAdded }: {
     </div>
   );
 
-  const field = (label: string, k: keyof Form, live: boolean, inputMode?: "decimal") => (
+  const field = (label: string, k: keyof Form, live: boolean, inputMode?: "decimal" | "numeric") => (
     <label className={s.fo}>
       <span>{label}</span>
       <input className={s.inp} aria-label={label.replace(" £", "")} inputMode={inputMode}
@@ -164,10 +169,9 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       </div>
       {field("Name", "name", live)}
       <div className={s.g2}>{catSel(live)}{field("Brand", "brand", live)}</div>
-      {/* The bank's three lines: the purchase, then its two fees (Eryk, 25 Nov). */}
-      <div className={s.g2}>{field("Marketplace", "bought_on", live)}{field("Paid £", "paid", live, "decimal")}</div>
-      <div className={s.g2}>{field("Non-GBP fee £", "non_gbp_fee", live, "decimal")}{field("Purchase fee £", "purchase_fee", live, "decimal")}</div>
-      {field("Link", "link", live)}
+      {/* The site price in yen and how many pieces (a bundle). The bank's lines go on the payment, on the batch (Eryk, 27 Nov). */}
+      <div className={s.g2}>{field("Site price ¥", "site_yen", live, "numeric")}{field("Pieces", "pieces", live, "numeric")}</div>
+      <div className={s.g2}>{field("Marketplace", "bought_on", live)}{field("Link", "link", live)}</div>
     </>
   ) : which === "online" ? (
     <>
@@ -198,8 +202,8 @@ export function AddStockDialog({ data, onClose, onAdded }: {
 
   const buttons = (live: boolean) => (
     <div className={s.mf}>
-      <button className={s.btn} disabled={live && (!f.name.trim() || saving)} tabIndex={live ? undefined : -1} onClick={live ? () => save(true) : undefined}>Add another</button>
-      <button className={s.btnw} disabled={live && (!f.name.trim() || saving)} tabIndex={live ? undefined : -1} onClick={live ? () => save(false) : undefined}>Add</button>
+      <button className={s.btn} disabled={live && (!ready || saving)} tabIndex={live ? undefined : -1} onClick={live ? () => save(true) : undefined}>Add another</button>
+      <button className={s.btnw} disabled={live && (!ready || saving)} tabIndex={live ? undefined : -1} onClick={live ? () => save(false) : undefined}>Add</button>
     </div>
   );
 
@@ -213,7 +217,6 @@ export function AddStockDialog({ data, onClose, onAdded }: {
             className="pointer-events-auto relative bg-zinc-950/80 backdrop-blur-3xl border border-white/5 rounded-2xl w-[90%] max-w-sm shadow-2xl shadow-black/50 animate-in fade-in zoom-in-[0.98] duration-300 slide-in-from-bottom-4 p-6 flex flex-col items-center gap-3 text-center">
             <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent rounded-t-2xl" />
             <span className="text-[9px] uppercase tracking-widest text-emerald-400/80 font-semibold">Added</span>
-            <span className="text-3xl font-mono text-white tracking-wider">{added.code}</span>
             {added.batch != null && (
               <span className="text-[10px] text-white/40 flex items-center justify-center gap-1">
                 <Check className="w-3 h-3" /> Batch {added.batch} · Collecting
@@ -236,12 +239,12 @@ export function AddStockDialog({ data, onClose, onAdded }: {
         </div>
       )}
 
-      {/* Invisible copy of the Donated form, only to measure the pop-up's height. */}
+      {/* Invisible copy of the Imported form, only to measure the pop-up's height. */}
       <div ref={measureRef} className={s.modal} aria-hidden="true"
         style={{ visibility: "hidden", pointerEvents: "none", animation: "none", height: "fit-content", inset: "auto", top: 0, left: 0 }}>
         {head("Add stock")}
         {seg(false)}
-        <div className={s.addscroll} style={{ flex: "none" }}>{fields("donated", false)}</div>
+        <div className={s.addscroll} style={{ flex: "none" }}>{fields("imported", false)}</div>
         {buttons(false)}
       </div>
 

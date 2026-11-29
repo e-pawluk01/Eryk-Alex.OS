@@ -10,9 +10,17 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 export const cvar = (c: string) => ({ "--c": c }) as React.CSSProperties;
 
 export function StatusChip({ status }: { status: StockItem["status"] }) {
+  // Refunded: the app's red chip, as Lost and Failed (Eryk, 27 Nov)
+  if (status === "refunded") return <span className={cx(s.chip, s.bad)}>{STATUS_LABEL.refunded}</span>;
   const solid = status === "paid";
   const hollow = EXITS.includes(status) && status !== "sold";
   return <span className={cx(s.chip, solid && s.solid, hollow && s.hollow)} style={cvar(STATUS_COLOUR[status])}>{STATUS_LABEL[status]}</span>;
+}
+
+/** A bundle piece's place in its order, e.g. "2 of 3" (Eryk, 27 Nov). Nothing for a single item. */
+export function PiecePill({ item }: { item: StockItem }) {
+  if (item.pieces <= 1) return null;
+  return <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 6 } as React.CSSProperties}>{item.piece} of {item.pieces}</span>;
 }
 
 export function BatchPill({ n, label }: { n: number; label?: string }) {

@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 export type ItemStatus =
   | "paid" | "in_transit" | "to_check" | "prep" | "photos" | "generate"
   | "upload" | "live" | "taken_down" | "sold"
-  | "kept" | "damaged" | "lost" | "removed";
+  | "kept" | "damaged" | "lost" | "removed" | "refunded";
 
 export type Source = "imported" | "online" | "donated";
 
@@ -68,6 +68,13 @@ export interface StockItem {
   kept_by: "Eryk" | "Alex" | null;
   /** Who has the piece at home (Eryk's sketch, 26 Nov). Empty until set. */
   location: "Eryk" | "Alex" | null;
+  invoice_paid: boolean | null;
+  /** Imported: the bank payment it was bought with, its order's site price in yen, and its place in a bundle. */
+  payment_id: string | null;
+  site_yen: number | null;
+  order_ref: string | null;
+  pieces: number;
+  piece: number;
   damaged_where: "warehouse" | "arrival" | null;
   refund: number | null;
   exit_date: string | null;
@@ -80,17 +87,17 @@ export interface StockItem {
 export const STATUS_LABEL: Record<ItemStatus, string> = {
   paid: "Paid", in_transit: "In transit", to_check: "To check", prep: "Prep", photos: "Photos",
   generate: "Generate", upload: "Upload", live: "Live", taken_down: "Taken down", sold: "Sold",
-  kept: "Kept", damaged: "Damaged", lost: "Lost", removed: "Removed",
+  kept: "Kept", damaged: "Damaged", lost: "Lost", removed: "Removed", refunded: "Refunded",
 };
 
 // Colours from the mockup (the Analytics palette).
 export const STATUS_COLOUR: Record<ItemStatus, string> = {
   paid: "#8a8f98", in_transit: "#2bb3c0", to_check: "#e8c547", prep: "#d55181", photos: "#3987e5",
   generate: "#9085e9", upload: "#d95926", live: "#199e70", taken_down: "#e66767", sold: "#c9c9c9",
-  kept: "#c9c9c9", damaged: "#c9c9c9", lost: "#c9c9c9", removed: "#c9c9c9",
+  kept: "#c9c9c9", damaged: "#c9c9c9", lost: "#c9c9c9", removed: "#c9c9c9", refunded: "#fca5a5",
 };
 
-export const EXITS: ItemStatus[] = ["sold", "kept", "damaged", "lost", "removed"];
+export const EXITS: ItemStatus[] = ["sold", "kept", "damaged", "lost", "removed", "refunded"];
 
 // The filter line, in the mockup's order. Upload also holds Taken down.
 export const GROUPS = [
@@ -116,22 +123,44 @@ export const batchColour = (n: number) => BATCH_COLOURS[(n - 1) % BATCH_COLOURS.
 
 export const gbp = (n: number) => `£${n.toFixed(2)}`;
 
+/** One bank payment for one or more orders (or a wallet top-up). The three lines are empty until confirmed. */
+export interface StockPayment {
+  id: string;
+  batch_id: string | null;
+  kind: "card" | "wallet" | "topup";
+  paid_on: string;
+  yen: number | null;
+  paid: number | null;
+  non_gbp_fee: number | null;
+  purchase_fee: number | null;
+  wallet_gbp: number | null;
+  created_at: string;
+}
+const PAYMENT_COLS = "id, batch_id, kind, paid_on, yen, paid, non_gbp_fee, purchase_fee, wallet_gbp, created_at";
+
+/** A sale, for a batch's return (what has come back so far). */
+export interface StockSale { item_id: string; sold_price: number; fees: number | null; shipping: number | null }
+
 export interface StockData {
   items: StockItem[];
   batches: StockBatch[];
   categories: StockCategory[];
-  settings: { floorMarkup: number; conditions: string[] };
+  payments: StockPayment[];
+  sales: StockSale[];
+  settings: { floorMarkup: number; conditions: string[]; walletStart: { yen: number; gbp: number | null } };
 }
 
 export async function loadStock(): Promise<StockData> {
-  const [items, batches, categories, log, settings] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, damaged_where, refund, exit_date").order("created_at", { ascending: false }),
+  const [items, batches, categories, log, settings, payments, sales] = await Promise.all([
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
-    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions"]),
+    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start"]),
+    supabase.from("stock_payments").select(PAYMENT_COLS).order("created_at"),
+    supabase.from("stock_sales").select("item_id, sold_price, fees, shipping").is("returned_on", null),
   ]);
-  const err = items.error || batches.error || categories.error || log.error || settings.error;
+  const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error;
   if (err) throw err;
 
   const lastChange = new Map<string, string>();
@@ -141,9 +170,12 @@ export async function loadStock(): Promise<StockData> {
     items: (items.data ?? []).map((it) => ({ ...it, status_since: lastChange.get(it.id) ?? it.created_at }) as StockItem),
     batches: (batches.data ?? []) as StockBatch[],
     categories: (categories.data ?? []) as StockCategory[],
+    payments: (payments.data ?? []) as StockPayment[],
+    sales: (sales.data ?? []).map((x) => ({ ...x, sold_price: Number(x.sold_price), fees: x.fees == null ? null : Number(x.fees), shipping: x.shipping == null ? null : Number(x.shipping) })),
     settings: {
       floorMarkup: Number(settings.data?.find((r) => r.key === "floor_markup")?.value ?? 0.3),
       conditions: (settings.data?.find((r) => r.key === "conditions")?.value as string[]) ?? ["New with tags", "Like new", "Very good", "Good"],
+      walletStart: (settings.data?.find((r) => r.key === "neokyo_wallet_start")?.value as { yen: number; gbp: number | null }) ?? { yen: 0, gbp: null },
     },
   };
 }
@@ -212,14 +244,141 @@ export async function addItem(n: NewItem): Promise<string> {
 
 // ---------- batches ----------
 
-/** What a batch has cost so far: what was paid for its items and their bank fees, plus shipping and its fees once shipped. */
-export function batchTotals(b: StockBatch, items: StockItem[]) {
-  const its = items.filter((i) => i.batch_id === b.id);
-  const sum = (f: (i: StockItem) => number | null) => its.reduce((a, i) => a + (f(i) ?? 0), 0);
-  const prices = sum((i) => i.paid), nonGbpFees = sum((i) => i.non_gbp_fee), purchaseFees = sum((i) => i.purchase_fee);
-  const bankFees = nonGbpFees + purchaseFees;
+/**
+ * What a batch has cost so far: what was paid for its items and their bank fees, plus shipping and its fees once shipped.
+ * Refunded items don't count (their fees show as "Lost to refunds"). While a card payment is waiting to be
+ * confirmed, its items' share is an estimate (est: true), shown as ~ in grey.
+ */
+export function batchTotals(b: StockBatch, data: StockData) {
+  const all = data.items.filter((i) => i.batch_id === b.id), its = all.filter((i) => i.status !== "refunded");
+  const share = (i: StockItem) => itemShare(i, data);
+  const sum = (f: (x: ReturnType<typeof itemShare>) => number) => its.reduce((a, i) => a + f(share(i)), 0);
+  const prices = sum((x) => x.paid), nonGbpFees = sum((x) => x.nonGbp), purchaseFees = sum((x) => x.purchase);
+  const refunded = all.filter((i) => i.status === "refunded");
+  const lostToRefunds = refunded.reduce((a, i) => { const x = share(i); return a + x.nonGbp + x.purchase; }, 0);
   const shipping = (b.shipping_paid ?? 0) + (b.shipping_non_gbp_fee ?? 0) + (b.shipping_purchase_fee ?? 0);
-  return { count: its.length, prices, nonGbpFees, purchaseFees, total: prices + bankFees + shipping };
+  const est = all.some((i) => share(i).est);
+  return { count: its.length, prices, nonGbpFees, purchaseFees, lostToRefunds, est, total: prices + nonGbpFees + purchaseFees + shipping };
+}
+
+// ---------- payments, bundles, refunds and the wallet (Eryk, 27–29 Nov) ----------
+
+/** Neokyo adds a flat ¥350 to every order. */
+export const NEOKYO_ORDER_FEE = 350;
+/** For estimates only, until the bank's lines are in: about ¥200 to £1 including Neokyo's card charge (Batch 2's real payment, 29 Nov). */
+export const YEN_PER_GBP = 200;
+
+/** This piece's share of its order, in yen (the ¥350 included; a bundle split evenly). */
+export const pieceYen = (i: StockItem) => ((i.site_yen ?? 0) + NEOKYO_ORDER_FEE) / Math.max(1, i.pieces);
+
+/** An item's purchase and two bank fees: as saved, or (card payment not confirmed yet) estimated from its yen. */
+export function itemShare(i: StockItem, data: StockData) {
+  const p = i.payment_id ? data.payments.find((x) => x.id === i.payment_id) : undefined;
+  if (p && p.kind === "card" && p.paid == null && i.site_yen != null) {
+    const its = data.items.filter((x) => x.payment_id === p.id), yen = its.reduce((a, x) => a + pieceYen(x), 0);
+    const w = yen ? pieceYen(i) / yen : 0, P = yen / YEN_PER_GBP;
+    return { paid: P * w, nonGbp: P * 0.0299 * w, purchase: 0.5 * w, est: true };
+  }
+  return { paid: i.paid ?? 0, nonGbp: i.non_gbp_fee ?? 0, purchase: i.purchase_fee ?? 0, est: false };
+}
+
+/** A payment's orders (a bundle counts once), its items, its £ (estimated until confirmed) and whether it's still waiting. */
+export function paymentSummary(p: StockPayment, data: StockData) {
+  const its = data.items.filter((i) => i.payment_id === p.id);
+  const orders = new Set(its.map((i) => i.order_ref ?? i.id)).size;
+  const waiting = p.kind === "card" && p.paid == null;
+  const total = waiting ? its.reduce((a, i) => { const x = itemShare(i, data); return a + x.paid + x.nonGbp + x.purchase; }, 0)
+    : p.kind === "wallet" ? (p.wallet_gbp ?? 0) : (p.paid ?? 0) + (p.non_gbp_fee ?? 0) + (p.purchase_fee ?? 0);
+  return { items: its, orders, total, waiting };
+}
+
+export interface NewOrder { name: string; brand: string; category_id: string | null; site_yen: number; pieces: number; bought_on: string; link: string }
+
+/**
+ * Add stock → Imported: one order on a card payment. A bundle (pieces > 1) becomes one item per piece, each with its own code.
+ * Pass the payment from the last "Add another" to keep orders on the same payment; returns it for the next one.
+ */
+export async function addOrder(o: NewOrder, paymentId: string | null): Promise<{ codes: string[]; paymentId: string }> {
+  const batch = await collectingBatch();
+  let pay = paymentId;
+  if (!pay) {
+    const { data, error } = await supabase.from("stock_payments").insert({ batch_id: batch.id, kind: "card", paid_on: today() }).select("id").single();
+    if (error) throw error;
+    pay = data.id as string;
+  }
+  const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
+  const order_ref = crypto.randomUUID(), codes: string[] = [];
+  for (let k = 1; k <= o.pieces; k++) {
+    const { data: code, error: codeErr } = await supabase.rpc("stock_next_code", { prefix: `${batch.number}-` });
+    if (codeErr || !code) throw codeErr ?? new Error("Couldn't get the next code.");
+    const { error } = await supabase.from("stock_items").insert({
+      code, source: "imported", status: "paid", batch_id: batch.id, name: o.name.trim(), brand: blank(o.brand), category_id: o.category_id,
+      bought_on: blank(o.bought_on), link: blank(o.link), payment_id: pay, site_yen: o.site_yen, order_ref, pieces: o.pieces, piece: k,
+    });
+    if (error) throw error;
+    codes.push(code as string);
+  }
+  return { codes, paymentId: pay };
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Confirm a card payment with the bank's three lines: they're split between its orders by yen (a bundle evenly between its pieces). */
+export async function confirmPayment(p: StockPayment, data: StockData, lines: { paid: number; non_gbp_fee: number; purchase_fee: number }) {
+  const { error } = await supabase.from("stock_payments").update(lines).eq("id", p.id);
+  if (error) throw error;
+  const its = data.items.filter((i) => i.payment_id === p.id), yen = its.reduce((a, i) => a + pieceYen(i), 0);
+  for (const i of its) {
+    const w = yen ? pieceYen(i) / yen : 1 / its.length;
+    const { error: e } = await supabase.from("stock_items").update({
+      paid: round2(lines.paid * w), non_gbp_fee: round2(lines.non_gbp_fee * w), purchase_fee: round2(lines.purchase_fee * w),
+    }).eq("id", i.id);
+    if (e) throw e;
+  }
+}
+
+/** Order refunded: all its pieces leave stock as Refunded. Neokyo puts its yen back into the wallet. */
+export async function refundOrder(orderRef: string) {
+  const { error } = await supabase.from("stock_items").update({ status: "refunded", exit_reason: "refunded", exit_date: today() })
+    .eq("order_ref", orderRef).eq("status", "paid");
+  if (error) throw error;
+}
+
+/** Top up the Neokyo wallet by card: the yen that went in and the bank's three lines. */
+export async function topUpWallet(yen: number, lines: { paid: number; non_gbp_fee: number; purchase_fee: number }) {
+  const { error } = await supabase.from("stock_payments").insert({ kind: "topup", yen, paid_on: today(), ...lines });
+  if (error) throw error;
+}
+
+/**
+ * The Neokyo wallet: what was in it before the app (setting), plus top-ups and refunds, minus bills paid from it.
+ * Its £ value is what that yen cost; a refund brings back the order's purchase share (its fees are lost).
+ */
+export function walletState(data: StockData) {
+  const start = data.settings.walletStart;
+  let yen = start.yen, gbpv = start.gbp ?? start.yen / YEN_PER_GBP, est = start.gbp == null && start.yen > 0;
+  for (const p of data.payments) {
+    if (p.kind === "topup") { yen += p.yen ?? 0; gbpv += (p.paid ?? 0) + (p.non_gbp_fee ?? 0) + (p.purchase_fee ?? 0); }
+    if (p.kind === "wallet") { const its = data.items.filter((i) => i.payment_id === p.id); yen -= its.reduce((a, i) => a + pieceYen(i), 0); gbpv -= p.wallet_gbp ?? 0; }
+  }
+  for (const i of data.items.filter((x) => x.status === "refunded")) {
+    const x = itemShare(i, data); yen += pieceYen(i); gbpv += x.paid; if (x.est) est = true;
+  }
+  return { yen, gbp: gbpv, est };
+}
+
+/**
+ * A batch's return: what has come back so far. Sales (after platform fees and postage), paid kept-item
+ * invoices and refunds received. Profit once it passes what the batch cost.
+ */
+export function batchReturn(b: StockBatch, data: StockData) {
+  const its = data.items.filter((i) => i.batch_id === b.id);
+  const ids = new Set(its.map((i) => i.id));
+  const sales = data.sales.filter((x) => ids.has(x.item_id)).reduce((a, x) => a + x.sold_price - (x.fees ?? 0) - (x.shipping ?? 0), 0);
+  const kept = its.filter((i) => i.status === "kept" && i.invoice_paid).reduce((a, i) => a + (i.item_cost ?? 0), 0);
+  const refunds = its.filter((i) => i.status === "damaged").reduce((a, i) => a + (i.refund ?? 0), 0);
+  const back = sales + kept + refunds, profit = back - batchTotals(b, data).total;
+  return { back, profit };
 }
 
 /** The date a batch's current status started (for the Since column). */
