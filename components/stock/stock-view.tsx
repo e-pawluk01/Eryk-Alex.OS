@@ -2,25 +2,26 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet } from "lucide-react";
+import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
   loadStock, StockData, StockItem, StockBatch, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
+import { SettingsDialog } from "./settings";
 import { AddStockDialog } from "./add-stock-dialog";
 import { BatchList, BatchPanel, ShipDialog, ArriveDialog, CheckDialog, batchAction } from "./batches";
 import { ItemPanel } from "./item-panel";
 import { PhotoFolderDialog, PhotoInbox } from "./photos";
 import { photoFolder, FolderState } from "@/lib/photos";
-import { StatusChip, BatchPill, PiecePill, cx } from "./ui";
+import { StatusChip, BatchTag, PiecePill, cx } from "./ui";
 import s from "./stock.module.css";
 
 
 /** The list's info column (mockup infoFor): the batch for orders, the jobs for Prep, "Measured · category" for Photos. */
-function infoFor(it: StockItem, batchNo: number | undefined, category: string | undefined) {
-  if (["paid", "in_transit", "to_check"].includes(it.status)) return batchNo ? <BatchPill n={batchNo} /> : null;
+function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, category: string | undefined) {
+  if (["paid", "in_transit", "to_check"].includes(it.status)) return batch ? <BatchTag batch={batch} data={data} /> : null;
   if (it.status === "prep") {
     // Only the jobs it needs (ticked at the check).
     const jobs = ([["Steam", Wind, it.steam_done, it.needs_steam], ["Repair", Scissors, it.repair_done, it.needs_repair], ["Measure", Ruler, it.measure_done, it.needs_measure]] as const).filter((j) => j[3]);
@@ -62,6 +63,7 @@ export function StockView() {
   const [arriving, setArriving] = useState<string | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
   const [wallet, setWallet] = useState(false);
+  const [settings, setSettings] = useState(false);
   // Photos: the OS Photos folder (chosen once; Arc may ask to allow it again), and the open inbox.
   const [folderAsk, setFolderAsk] = useState<FolderState | null>(null);
   const [inboxDir, setInboxDir] = useState<FileSystemDirectoryHandle | null>(null);
@@ -132,6 +134,7 @@ export function StockView() {
         </div>
         <div className={s.rside}>
           <span className={s.tot} title="Items in stock: from arrival until they exit">{items.filter(inStock).length} in stock</span>
+          <button className={s.x} onClick={() => setSettings(true)} aria-label="Stock settings" title="Settings"><Wrench className="w-4 h-4" /></button>
           <button className={s.x} onClick={() => setWallet(true)} aria-label="Neokyo wallet" title="Neokyo wallet"><Wallet className="w-4 h-4" /></button>
         </div>
       </div>
@@ -170,7 +173,7 @@ export function StockView() {
               <span className={cx(s.mono, s.id)}>{it.sku || it.code}</span>
               <span className={s.nm}>{it.name}<PiecePill item={it} /></span>
               <span className={s.st}><StatusChip status={it.status} /></span>
-              <span className={s.info}>{infoFor(it, batch?.number, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
+              <span className={s.info}>{infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
               <span className={s.since} title={`${since} days in ${STATUS_LABEL[it.status]}`}>{since}d</span>
               {/* an order's "~£" price is an estimate: grey, like the panel's headline (Eryk, 26 Nov) */}
               <span className={s.pr}>{price == null ? <span className={s.dash}>—</span> : price.startsWith("~") ? <span className={s.est}>{price}</span> : price}</span>
@@ -236,6 +239,7 @@ export function StockView() {
         />
       )}
 
+      {settings && data && <SettingsDialog data={data} onClose={() => setSettings(false)} onSaved={(msg) => { setToast(msg); refresh(); }} />}
       {wallet && data && <WalletDialog data={data} onClose={() => setWallet(false)} onSaved={(msg) => { setWallet(false); setToast(msg); refresh(); }} />}
 
       {toast && typeof document !== "undefined" && createPortal(

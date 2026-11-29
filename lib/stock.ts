@@ -7,7 +7,32 @@ export type ItemStatus =
   | "upload" | "live" | "taken_down" | "sold"
   | "kept" | "damaged" | "lost" | "removed" | "refunded";
 
-export type Source = "imported" | "online" | "donated";
+/** How an item came in. "online" shows as One-off in the app. */
+export type Source = "imported" | "wholesale" | "online" | "donated";
+
+/**
+ * Where stock is bought (Eryk, 29 Nov): proxies under Imported, sellers under Wholesale. Edited in Stock settings → Buying.
+ * A source keeps one colour; only the batch number changes. New item codes start with its code (NK9-001).
+ */
+export interface StockSource {
+  name: string;
+  kind: "imported" | "wholesale";
+  code: string;
+  currency: string;
+  where: "Marketplace" | "Seller";
+  colour: string;
+  options: string[];
+}
+export const DEFAULT_SOURCES: StockSource[] = [
+  { name: "Neokyo", kind: "imported", code: "NK", currency: "¥", where: "Marketplace", colour: "#7c8cf0", options: ["Mercari", "Yahoo Auctions", "Rakuma", "Rakuten", "Amazon JP"] },
+  { name: "Superbuy", kind: "imported", code: "SB", currency: "CN¥", where: "Marketplace", colour: "#e8955a", options: ["Taobao", "Weidian", "1688", "Tmall"] },
+  { name: "Fleek", kind: "wholesale", code: "FL", currency: "£", where: "Seller", colour: "#a3d36a", options: [] },
+];
+/** Colours for sources added later, in turn. */
+export const SOURCE_COLOURS = ["#7c8cf0", "#e8955a", "#a3d36a", "#5fb7e8", "#e87ab0", "#c4a46a"];
+/** A batch's source (its proxy column holds the name). */
+export const sourceOf = (b: Pick<StockBatch, "proxy">, data: Pick<StockData, "settings">) =>
+  data.settings.sources.find((x) => x.name === b.proxy) ?? { name: b.proxy, kind: "imported", code: "", currency: "¥", where: "Marketplace", colour: "#8a8f98", options: [] } as StockSource;
 
 export interface StockBatch {
   id: string;
@@ -147,7 +172,7 @@ export interface StockData {
   categories: StockCategory[];
   payments: StockPayment[];
   sales: StockSale[];
-  settings: { floorMarkup: number; conditions: string[]; walletStart: { yen: number; gbp: number | null } };
+  settings: { floorMarkup: number; conditions: string[]; walletStart: { yen: number; gbp: number | null }; sources: StockSource[] };
 }
 
 export async function loadStock(): Promise<StockData> {
@@ -156,7 +181,7 @@ export async function loadStock(): Promise<StockData> {
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
-    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start"]),
+    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start", "sources"]),
     supabase.from("stock_payments").select(PAYMENT_COLS).order("created_at"),
     supabase.from("stock_sales").select("item_id, sold_price, fees, shipping").is("returned_on", null),
   ]);
@@ -176,23 +201,30 @@ export async function loadStock(): Promise<StockData> {
       floorMarkup: Number(settings.data?.find((r) => r.key === "floor_markup")?.value ?? 0.3),
       conditions: (settings.data?.find((r) => r.key === "conditions")?.value as string[]) ?? ["New with tags", "Like new", "Very good", "Good"],
       walletStart: (settings.data?.find((r) => r.key === "neokyo_wallet_start")?.value as { yen: number; gbp: number | null }) ?? { yen: 0, gbp: null },
+      sources: (settings.data?.find((r) => r.key === "sources")?.value as StockSource[]) ?? DEFAULT_SOURCES,
     },
   };
 }
 
-/** The batch that's collecting; opens Batch 1 (or the next number) if there isn't one. */
-export async function collectingBatch(): Promise<StockBatch> {
+/** Save the sources list (Stock settings → Buying). */
+export async function saveSources(list: StockSource[]) {
+  const { error } = await supabase.from("stock_settings").upsert({ key: "sources", value: list, updated_at: new Date().toISOString() });
+  if (error) throw error;
+}
+
+/** A source's collecting batch; opens one with the next number (one count across all sources) if there isn't one. */
+export async function collectingBatch(source = "Neokyo"): Promise<StockBatch> {
   const { data, error } = await supabase.from("stock_batches").select(BATCH_COLS)
-    .eq("status", "collecting").order("number").limit(1).maybeSingle();
+    .eq("status", "collecting").eq("proxy", source).order("number").limit(1).maybeSingle();
   if (error) throw error;
   if (data) return data as StockBatch;
 
   const { data: last } = await supabase.from("stock_batches").select("number").order("number", { ascending: false }).limit(1).maybeSingle();
   const { data: made, error: makeErr } = await supabase.from("stock_batches")
-    .insert({ number: (last?.number ?? 0) + 1 }).select(BATCH_COLS).single();
+    .insert({ number: (last?.number ?? 0) + 1, proxy: source }).select(BATCH_COLS).single();
   if (makeErr) {
-    // Someone else opened it at the same moment: use theirs.
-    if (makeErr.code === "23505") return collectingBatch();
+    // Someone else opened a batch at the same moment: try again.
+    if (makeErr.code === "23505") return collectingBatch(source);
     throw makeErr;
   }
   return made as StockBatch;
@@ -268,15 +300,26 @@ export const NEOKYO_ORDER_FEE = 350;
 /** For estimates only, until the bank's lines are in: about ¥200 to £1 including Neokyo's card charge (Batch 2's real payment, 29 Nov). */
 export const YEN_PER_GBP = 200;
 
-/** This piece's share of its order, in yen (the ¥350 included; a bundle split evenly). */
-export const pieceYen = (i: StockItem) => ((i.site_yen ?? 0) + NEOKYO_ORDER_FEE) / Math.max(1, i.pieces);
+/** For estimates only: about how much of each currency £1 buys, card charges included. Others wait for the bank's lines. */
+const PER_GBP: Record<string, number> = { "¥": YEN_PER_GBP, "CN¥": 9.6 };
+
+/** The source an item's batch belongs to. */
+const itemSource = (i: StockItem, data: StockData) => { const b = data.batches.find((x) => x.id === i.batch_id); return b ? sourceOf(b, data) : undefined; };
+
+/**
+ * This piece's share of its order, in the site's currency (site_yen holds the site price; yen for Neokyo).
+ * Neokyo adds its ¥350 per order; a bundle is split evenly.
+ */
+export const pieceYen = (i: StockItem, data: StockData) =>
+  ((i.site_yen ?? 0) + ((itemSource(i, data)?.name ?? "Neokyo") === "Neokyo" ? NEOKYO_ORDER_FEE : 0)) / Math.max(1, i.pieces);
 
 /** An item's purchase and two bank fees: as saved, or (card payment not confirmed yet) estimated from its yen. */
 export function itemShare(i: StockItem, data: StockData) {
   const p = i.payment_id ? data.payments.find((x) => x.id === i.payment_id) : undefined;
   if (p && p.kind === "card" && p.paid == null && i.site_yen != null) {
-    const its = data.items.filter((x) => x.payment_id === p.id), yen = its.reduce((a, x) => a + pieceYen(x), 0);
-    const w = yen ? pieceYen(i) / yen : 0, P = yen / YEN_PER_GBP;
+    const its = data.items.filter((x) => x.payment_id === p.id), yen = its.reduce((a, x) => a + pieceYen(x, data), 0);
+    const rate = PER_GBP[itemSource(i, data)?.currency ?? "¥"];
+    const w = yen ? pieceYen(i, data) / yen : 0, P = rate ? yen / rate : 0;
     return { paid: P * w, nonGbp: P * 0.0299 * w, purchase: 0.5 * w, est: true };
   }
   return { paid: i.paid ?? 0, nonGbp: i.non_gbp_fee ?? 0, purchase: i.purchase_fee ?? 0, est: false };
@@ -294,12 +337,15 @@ export function paymentSummary(p: StockPayment, data: StockData) {
 
 export interface NewOrder { name: string; brand: string; category_id: string | null; site_yen: number; pieces: number; bought_on: string; link: string }
 
+/** A new item code's prefix in a batch: the source's code and the batch number (NK9-). */
+const codePrefix = (b: StockBatch, src: StockSource) => `${src.code}${b.number}-`;
+
 /**
  * Add stock → Imported: one order on a card payment. A bundle (pieces > 1) becomes one item per piece, each with its own code.
  * Pass the payment from the last "Add another" to keep orders on the same payment; returns it for the next one.
  */
-export async function addOrder(o: NewOrder, paymentId: string | null): Promise<{ codes: string[]; paymentId: string }> {
-  const batch = await collectingBatch();
+export async function addOrder(o: NewOrder, paymentId: string | null, src: StockSource): Promise<{ codes: string[]; paymentId: string; batch: StockBatch }> {
+  const batch = await collectingBatch(src.name);
   let pay = paymentId;
   if (!pay) {
     const { data, error } = await supabase.from("stock_payments").insert({ batch_id: batch.id, kind: "card", paid_on: today() }).select("id").single();
@@ -309,7 +355,7 @@ export async function addOrder(o: NewOrder, paymentId: string | null): Promise<{
   const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
   const order_ref = crypto.randomUUID(), codes: string[] = [];
   for (let k = 1; k <= o.pieces; k++) {
-    const { data: code, error: codeErr } = await supabase.rpc("stock_next_code", { prefix: `${batch.number}-` });
+    const { data: code, error: codeErr } = await supabase.rpc("stock_next_code", { prefix: codePrefix(batch, src) });
     if (codeErr || !code) throw codeErr ?? new Error("Couldn't get the next code.");
     const { error } = await supabase.from("stock_items").insert({
       code, source: "imported", status: "paid", batch_id: batch.id, name: o.name.trim(), brand: blank(o.brand), category_id: o.category_id,
@@ -318,7 +364,28 @@ export async function addOrder(o: NewOrder, paymentId: string | null): Promise<{
     if (error) throw error;
     codes.push(code as string);
   }
-  return { codes, paymentId: pay };
+  return { codes, paymentId: pay, batch };
+}
+
+/**
+ * Add stock → Wholesale (Fleek): one order paid in £ into the source's collecting batch. No bank fee lines;
+ * a lot of several pieces is split evenly between them.
+ */
+export async function addWholesale(o: Omit<NewOrder, "site_yen"> & { price: number }, src: StockSource): Promise<{ codes: string[]; batch: StockBatch }> {
+  const batch = await collectingBatch(src.name);
+  const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
+  const order_ref = crypto.randomUUID(), codes: string[] = [], each = Math.round(o.price / o.pieces * 100) / 100;
+  for (let k = 1; k <= o.pieces; k++) {
+    const { data: code, error: codeErr } = await supabase.rpc("stock_next_code", { prefix: codePrefix(batch, src) });
+    if (codeErr || !code) throw codeErr ?? new Error("Couldn't get the next code.");
+    const { error } = await supabase.from("stock_items").insert({
+      code, source: "wholesale", status: "paid", batch_id: batch.id, name: o.name.trim(), brand: blank(o.brand), category_id: o.category_id,
+      bought_on: blank(o.bought_on), link: blank(o.link), paid: each, non_gbp_fee: 0, purchase_fee: 0, order_ref, pieces: o.pieces, piece: k,
+    });
+    if (error) throw error;
+    codes.push(code as string);
+  }
+  return { codes, batch };
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -327,9 +394,9 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 export async function confirmPayment(p: StockPayment, data: StockData, lines: { paid: number; non_gbp_fee: number; purchase_fee: number }) {
   const { error } = await supabase.from("stock_payments").update(lines).eq("id", p.id);
   if (error) throw error;
-  const its = data.items.filter((i) => i.payment_id === p.id), yen = its.reduce((a, i) => a + pieceYen(i), 0);
+  const its = data.items.filter((i) => i.payment_id === p.id), yen = its.reduce((a, i) => a + pieceYen(i, data), 0);
   for (const i of its) {
-    const w = yen ? pieceYen(i) / yen : 1 / its.length;
+    const w = yen ? pieceYen(i, data) / yen : 1 / its.length;
     const { error: e } = await supabase.from("stock_items").update({
       paid: round2(lines.paid * w), non_gbp_fee: round2(lines.non_gbp_fee * w), purchase_fee: round2(lines.purchase_fee * w),
     }).eq("id", i.id);
@@ -359,10 +426,10 @@ export function walletState(data: StockData) {
   let yen = start.yen, gbpv = start.gbp ?? start.yen / YEN_PER_GBP, est = start.gbp == null && start.yen > 0;
   for (const p of data.payments) {
     if (p.kind === "topup") { yen += p.yen ?? 0; gbpv += (p.paid ?? 0) + (p.non_gbp_fee ?? 0) + (p.purchase_fee ?? 0); }
-    if (p.kind === "wallet") { const its = data.items.filter((i) => i.payment_id === p.id); yen -= its.reduce((a, i) => a + pieceYen(i), 0); gbpv -= p.wallet_gbp ?? 0; }
+    if (p.kind === "wallet") { const its = data.items.filter((i) => i.payment_id === p.id); yen -= its.reduce((a, i) => a + pieceYen(i, data), 0); gbpv -= p.wallet_gbp ?? 0; }
   }
-  for (const i of data.items.filter((x) => x.status === "refunded")) {
-    const x = itemShare(i, data); yen += pieceYen(i); gbpv += x.paid; if (x.est) est = true;
+  for (const i of data.items.filter((x) => x.status === "refunded" && (itemSource(x, data)?.name ?? "Neokyo") === "Neokyo")) {
+    const x = itemShare(i, data); yen += pieceYen(i, data); gbpv += x.paid; if (x.est) est = true;
   }
   return { yen, gbp: gbpv, est };
 }
@@ -407,7 +474,7 @@ export async function shipBatch(b: StockBatch, f: ShipForm): Promise<number> {
   if (error) throw error;
   const { error: itemsErr } = await supabase.from("stock_items").update({ status: "in_transit" }).eq("batch_id", b.id).eq("status", "paid");
   if (itemsErr) throw itemsErr;
-  const next = await collectingBatch();
+  const next = await collectingBatch(b.proxy);
   return next.number;
 }
 

@@ -6,8 +6,8 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
-  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen } from "@/lib/stock";
-import { BatchPill, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
+  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf } from "@/lib/stock";
+import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
 
@@ -26,9 +26,9 @@ export function BatchList({ data, onOpen, onAction }: {
   const row = (b: StockBatch) => {
     const t = batchTotals(b, data);
     return (
-      <div key={b.id} className={cx(s.brow2, s.click)} role="button" tabIndex={0} aria-label={`Batch ${b.number}`}
+      <div key={b.id} className={cx(s.brow2, s.click)} role="button" tabIndex={0} aria-label={`${b.proxy} ${b.number}`}
         onClick={() => onOpen(b)} onKeyDown={(e) => { if (e.key === "Enter") onOpen(b); }}>
-        <span><BatchPill n={b.number} /></span>
+        <span><BatchTag batch={b} data={data} /></span>
         <BatchChip status={b.status} />
         <span className={s.sub}>{t.count}</span>
         <span className={s.pr}>{t.est ? <span className={s.est}>~{gbp(t.total)}</span> : gbp(t.total)}</span>
@@ -101,7 +101,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
   return createPortal(
     <div className={s.root}>
       <div className={s.pscrim} onClick={onClose} />
-      <aside className={s.slide} role="dialog" aria-modal="true" aria-label={`Batch ${batch.number}`}>
+      <aside className={s.slide} role="dialog" aria-modal="true" aria-label={`${batch.proxy} ${batch.number}`}>
         <div className={s.shead}>
           <div className={s.idrow}>
             <span className={s.mono}>{batch.proxy}</span><span style={{ flex: 1 }} />
@@ -116,7 +116,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
           </div>
         </div>
         <div className={s.sbody}>
-          <div className={s.ptop}><span className={s.pname}>Batch {batch.number}</span>
+          <div className={s.ptop}><span className={s.pname}>{batch.proxy} {batch.number}</span>
             <span className={s.ptopr}><ReturnPill batch={batch} data={data} /><span className={s.hl}><b className={t.est ? s.est : undefined}>{t.est ? "~" : ""}{gbp(t.total)}</b> total</span></span></div>
           <div className={s.liverow}><BatchChip status={batch.status} /></div>
           <div className={s.ov} style={{ gap: 14 }}>
@@ -247,7 +247,7 @@ function OrderRefundedDialog({ batch, data, onClose, onSaved }: { batch: StockBa
           ))}
         </div>
         <div>
-          <div className={s.kvr}><span>Back to the wallet</span><span>¥{Math.round(pcs.reduce((a, i) => a + pieceYen(i), 0)).toLocaleString("en-GB")}</span></div>
+          <div className={s.kvr}><span>Back to the wallet</span><span>¥{Math.round(pcs.reduce((a, i) => a + pieceYen(i, data), 0)).toLocaleString("en-GB")}</span></div>
           <div className={s.kvr}><span>Lost</span><span>{est ? <span className={s.est}>~{gbp(lost)}</span> : gbp(lost)}</span></div>
         </div>
         {error && <div className={s.err}>{error}</div>}

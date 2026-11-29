@@ -3,7 +3,7 @@
 // Small pieces the Stock tab's list, panels and pop-ups share (copied from the mockup).
 import { X, Check } from "lucide-react";
 import { createPortal } from "react-dom";
-import { StockBatch, StockItem, STATUS_COLOUR, STATUS_LABEL, EXITS, batchColour } from "@/lib/stock";
+import { StockBatch, StockData, StockItem, STATUS_COLOUR, STATUS_LABEL, EXITS, batchColour, sourceOf } from "@/lib/stock";
 import s from "./stock.module.css";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -25,6 +25,12 @@ export function PiecePill({ item }: { item: StockItem }) {
 
 export function BatchPill({ n, label }: { n: number; label?: string }) {
   return <span className={s.chip} style={cvar(batchColour(n))}>{label ?? n}</span>;
+}
+
+/** A batch as source + number (Eryk, 29 Nov): the source pill keeps its colour and one width, so the numbers line up. */
+export function BatchTag({ batch, data }: { batch: StockBatch; data: Pick<StockData, "settings"> }) {
+  const src = sourceOf(batch, data);
+  return <span className={s.bpw}><span className={cx(s.chip, s.spill)} style={cvar(src.colour)}>{src.name}</span><BatchPill n={batch.number} /></span>;
 }
 
 const BATCH_CHIP: Record<StockBatch["status"], { label: string; colour: string; cls?: string }> = {

@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder } from "lucide-react";
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice } from "@/lib/stock";
-import { StatusChip, BatchPill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
+import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
 
@@ -81,7 +81,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
 
   const cells: [React.ReactNode, string, string][] = [
     [<Package key="i" className="w-4 h-4" />, "Final landing cost", item.item_cost != null && !isOrder ? gbp(item.item_cost) : "—"],
-    [<Tag key="i" className="w-4 h-4" />, "Item's price", item.source === "imported" ? (item.paid != null ? gbp(item.paid) : "—") : (item.item_cost != null ? gbp(item.item_cost) : "—")],
+    [<Tag key="i" className="w-4 h-4" />, "Item's price", item.source === "imported" || item.source === "wholesale" ? (item.paid != null ? gbp(item.paid) : "—") : (item.item_cost != null ? gbp(item.item_cost) : "—")],
     [<FloorIcon key="i" />, "Floor price", item.floor_price != null && !isOrder ? gbp(item.floor_price) : "—"],
     [<Calendar key="i" className="w-4 h-4" />, "Date added", item.date_added ? dateLabel(item.date_added) : "—"],
   ];
@@ -97,10 +97,10 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
           </div>
         </div>
         <div className={s.sbody}>
-          <div className={s.ptop}><span className={s.pname}>{item.name}</span>{headline}</div>
+          <div className={s.ptop}><span className={s.pname}>{item.name}<PiecePill item={item} /></span>{headline}</div>
           <div className={s.liverow}>
             <StatusChip status={item.status} />
-            {isOrder && batch && <BatchPill n={batch.number} label={`Batch ${batch.number}`} />}
+            {isOrder && batch && <BatchTag batch={batch} data={data} />}
           </div>
           <div className={s.ptabs} role="tablist">
             {(["overview", "photos", "details"] as Tab[]).map((t) => (
@@ -134,8 +134,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
           ) : (
             <div className={s.kvwrap}>
               {atHome(item) && <Location item={item} onChanged={onChanged} />}
-              {item.source === "imported" && group("Order", [
-                row("Batch", batch ? String(batch.number) : null), row("Proxy", batch?.proxy), row("Bought on", item.bought_on, "bought_on"),
+              {(item.source === "imported" || item.source === "wholesale") && group("Order", [
+                row("Batch", batch ? String(batch.number) : null), row("Source", batch?.proxy), row("Bought on", item.bought_on, "bought_on"),
                 // What was paid can be corrected until the check sets the final cost from it.
                 row("Paid", item.paid != null ? gbp(item.paid) : null, isOrder && "paid"),
                 row("Non-GBP fee", item.non_gbp_fee != null ? gbp(item.non_gbp_fee) : null, isOrder && "non_gbp_fee"),
@@ -144,7 +144,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
               {group("Dates", [row("Added", item.date_added ? dateLabel(item.date_added) : null)])}
               {group("Item", [
                 row("Name", item.name, "name"), row("Category", category, "category_id"), row("Brand", item.brand, "brand"),
-                item.source === "imported" ? null : row("Sourced from", item.bought_on, "bought_on"),
+                ["imported", "wholesale"].includes(item.source) ? null : row("Sourced from", item.bought_on, "bought_on"),
                 item.size ? row("Size", item.size, "size") : null,
               ])}
               <div>
@@ -367,7 +367,7 @@ function EditDialog({ item, data, field, onClose, onSaved }: {
   const [v, setV] = useState<string>(start);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const label = field === "bought_on" && item.source !== "imported" ? "Sourced from" : EDIT_LABEL[field];
+  const label = field === "bought_on" && !["imported", "wholesale"].includes(item.source) ? "Sourced from" : EDIT_LABEL[field];
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
   useEffect(() => {
