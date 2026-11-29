@@ -2,18 +2,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Search, Check, Wind, Scissors, Ruler, Folder } from "lucide-react";
+import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp,
+  loadStock, StockData, StockItem, StockBatch, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
 } from "@/lib/stock";
+import { WalletDialog } from "./wallet";
 import { AddStockDialog } from "./add-stock-dialog";
 import { BatchList, BatchPanel, ShipDialog, ArriveDialog, CheckDialog, batchAction } from "./batches";
 import { ItemPanel } from "./item-panel";
 import { PhotoFolderDialog, PhotoInbox } from "./photos";
 import { photoFolder, FolderState } from "@/lib/photos";
-import { StatusChip, BatchPill, cx } from "./ui";
+import { StatusChip, BatchPill, PiecePill, cx } from "./ui";
 import s from "./stock.module.css";
 
 
@@ -35,12 +36,13 @@ function infoFor(it: StockItem, batchNo: number | undefined, category: string | 
   return null;
 }
 
-/** The price shown in the list: an order's rough price (paid + its two bank fees), or what it cost. */
-function priceOf(it: StockItem): string | null {
+/** The price shown in the list: an order's rough price (its share of the payment + bank fees; estimated until confirmed), or what it cost. */
+function priceOf(it: StockItem, data: StockData): string | null {
   if (["paid", "in_transit", "to_check"].includes(it.status)) {
     if (it.item_cost != null) return gbp(it.item_cost);
-    if (it.paid == null && it.non_gbp_fee == null && it.purchase_fee == null) return null;
-    return "~" + gbp((it.paid ?? 0) + (it.non_gbp_fee ?? 0) + (it.purchase_fee ?? 0));
+    const x = itemShare(it, data);
+    if (!x.est && it.paid == null && it.non_gbp_fee == null && it.purchase_fee == null) return null;
+    return "~" + gbp(x.paid + x.nonGbp + x.purchase);
   }
   if (["live", "taken_down"].includes(it.status) && it.current_price != null) return gbp(it.current_price);
   return null;
@@ -59,6 +61,7 @@ export function StockView() {
   const [shipping, setShipping] = useState<string | null>(null);
   const [arriving, setArriving] = useState<string | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
+  const [wallet, setWallet] = useState(false);
   // Photos: the OS Photos folder (chosen once; Arc may ask to allow it again), and the open inbox.
   const [folderAsk, setFolderAsk] = useState<FolderState | null>(null);
   const [inboxDir, setInboxDir] = useState<FileSystemDirectoryHandle | null>(null);
@@ -94,6 +97,7 @@ export function StockView() {
     const ch = supabase.channel("stock-changes")
       .on("postgres_changes", { event: "*", schema: "public", table: "stock_items" }, () => refresh())
       .on("postgres_changes", { event: "*", schema: "public", table: "stock_batches" }, () => refresh())
+      .on("postgres_changes", { event: "*", schema: "public", table: "stock_payments" }, () => refresh())
       .subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [refresh]);
@@ -128,6 +132,7 @@ export function StockView() {
         </div>
         <div className={s.rside}>
           <span className={s.tot} title="Items in stock: from arrival until they exit">{items.filter(inStock).length} in stock</span>
+          <button className={s.x} onClick={() => setWallet(true)} aria-label="Neokyo wallet" title="Neokyo wallet"><Wallet className="w-4 h-4" /></button>
         </div>
       </div>
 
@@ -158,12 +163,12 @@ export function StockView() {
         ) : list.map((it) => {
           const batch = it.batch_id ? batchById.get(it.batch_id) : undefined;
           const since = differenceInCalendarDays(today, parseISO(it.status_since));
-          const price = priceOf(it);
+          const price = priceOf(it, data);
           return (
             <div key={it.id} className={cx(s.r, s.click)} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
               <span />
               <span className={cx(s.mono, s.id)}>{it.sku || it.code}</span>
-              <span className={s.nm}>{it.name}</span>
+              <span className={s.nm}>{it.name}<PiecePill item={it} /></span>
               <span className={s.st}><StatusChip status={it.status} /></span>
               <span className={s.info}>{infoFor(it, batch?.number, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
               <span className={s.since} title={`${since} days in ${STATUS_LABEL[it.status]}`}>{since}d</span>
@@ -189,7 +194,7 @@ export function StockView() {
       {data && openBatch && (() => {
         const b = data.batches.find((x) => x.id === openBatch);
         return b ? <BatchPanel batch={b} data={data} onClose={() => setOpenBatch(null)}
-          onOpenItem={(id) => { setOpenBatch(null); setOpenItem(id); }} onAction={batchStep} /> : null;
+          onOpenItem={(id) => { setOpenBatch(null); setOpenItem(id); }} onAction={batchStep} onChanged={(msg) => { setToast(msg); refresh(); }} /> : null;
       })()}
 
       {data && openItem && (() => {
@@ -227,9 +232,11 @@ export function StockView() {
         <AddStockDialog
           data={data}
           onClose={() => setAdding(false)}
-          onAdded={(code, another) => { refresh(); if (another) setToast(`Added · ${code}`); }}
+          onAdded={(another) => { refresh(); if (another) setToast("Added"); }}
         />
       )}
+
+      {wallet && data && <WalletDialog data={data} onClose={() => setWallet(false)} onSaved={(msg) => { setWallet(false); setToast(msg); refresh(); }} />}
 
       {toast && typeof document !== "undefined" && createPortal(
         <div className={cx(s.root, s.toast)} role="status"><Check className="w-[14px] h-[14px]" strokeWidth={3} /><span>{toast}</span></div>,
