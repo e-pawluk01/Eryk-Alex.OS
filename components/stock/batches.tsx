@@ -261,10 +261,12 @@ function OrderRefundedDialog({ batch, data, onClose, onSaved }: { batch: StockBa
 const todayIso = () => new Date().toLocaleDateString("en-CA");
 const money = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
 
-export function ShipDialog({ batch, onClose, onShipped }: {
+export function ShipDialog({ batch, reopen = true, onClose, onShipped }: {
   batch: StockBatch;
+  /** Start the source's next collecting batch (Imported); not for Wholesale. */
+  reopen?: boolean;
   onClose: () => void;
-  onShipped: (next: number) => void;
+  onShipped: (next: number | null) => void;
 }) {
   const [f, setF] = useState({ shipped_on: todayIso(), carrier: "", shipping_paid: "", shipping_non_gbp_fee: "", shipping_purchase_fee: "", tracking: "" });
   const [saving, setSaving] = useState(false);
@@ -285,7 +287,7 @@ export function ShipDialog({ batch, onClose, onShipped }: {
       const next = await shipBatch(batch, {
         shipped_on: f.shipped_on, carrier: f.carrier, tracking: f.tracking,
         shipping_paid: money(f.shipping_paid), shipping_non_gbp_fee: money(f.shipping_non_gbp_fee), shipping_purchase_fee: money(f.shipping_purchase_fee),
-      });
+      }, reopen);
       onShipped(next);
     } catch (e: any) {
       setError(e?.message || "Couldn't save it.");

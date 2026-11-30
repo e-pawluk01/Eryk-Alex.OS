@@ -218,13 +218,17 @@ export async function collectingBatch(source = "Neokyo"): Promise<StockBatch> {
     .eq("status", "collecting").eq("proxy", source).order("number").limit(1).maybeSingle();
   if (error) throw error;
   if (data) return data as StockBatch;
+  return newBatch(source);
+}
 
+/** Opens a new batch for a source with the next number (one count across all sources). */
+export async function newBatch(source: string): Promise<StockBatch> {
   const { data: last } = await supabase.from("stock_batches").select("number").order("number", { ascending: false }).limit(1).maybeSingle();
   const { data: made, error: makeErr } = await supabase.from("stock_batches")
     .insert({ number: (last?.number ?? 0) + 1, proxy: source }).select(BATCH_COLS).single();
   if (makeErr) {
-    // Someone else opened a batch at the same moment: try again.
-    if (makeErr.code === "23505") return collectingBatch(source);
+    // Someone else took that number at the same moment: try the next one.
+    if (makeErr.code === "23505") return newBatch(source);
     throw makeErr;
   }
   return made as StockBatch;
@@ -368,11 +372,11 @@ export async function addOrder(o: NewOrder, paymentId: string | null, src: Stock
 }
 
 /**
- * Add stock → Wholesale (Fleek): one order paid in £ into the source's collecting batch. No bank fee lines;
- * a lot of several pieces is split evenly between them.
+ * Add stock → Wholesale (Fleek): one bundle bought for one £ price is its own batch (Eryk, 30 Nov). No collecting,
+ * nothing else joins it. No bank fee lines; the price is split evenly between its pieces.
  */
 export async function addWholesale(o: Omit<NewOrder, "site_yen"> & { price: number }, src: StockSource): Promise<{ codes: string[]; batch: StockBatch }> {
-  const batch = await collectingBatch(src.name);
+  const batch = await newBatch(src.name);
   const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
   const order_ref = crypto.randomUUID(), codes: string[] = [], each = Math.round(o.price / o.pieces * 100) / 100;
   for (let k = 1; k <= o.pieces; k++) {
@@ -464,8 +468,8 @@ export interface ShipForm {
   tracking: string;
 }
 
-/** Ship: the batch is shipped, its items go In transit, and the next batch starts collecting. */
-export async function shipBatch(b: StockBatch, f: ShipForm): Promise<number> {
+/** Ship: the batch is shipped, its items go In transit, and (Imported) the source's next batch starts collecting. */
+export async function shipBatch(b: StockBatch, f: ShipForm, reopen = true): Promise<number | null> {
   const blank = (s: string) => (s.trim() ? s.trim() : null);
   const { error } = await supabase.from("stock_batches").update({
     status: "shipped", shipped_on: f.shipped_on, carrier: blank(f.carrier), tracking: blank(f.tracking),
@@ -474,6 +478,7 @@ export async function shipBatch(b: StockBatch, f: ShipForm): Promise<number> {
   if (error) throw error;
   const { error: itemsErr } = await supabase.from("stock_items").update({ status: "in_transit" }).eq("batch_id", b.id).eq("status", "paid");
   if (itemsErr) throw itemsErr;
+  if (!reopen) return null; // Wholesale: each bundle is its own batch, so nothing collects after it
   const next = await collectingBatch(b.proxy);
   return next.number;
 }
