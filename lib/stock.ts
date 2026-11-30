@@ -38,8 +38,8 @@ export interface StockBatch {
   id: string;
   number: number;
   proxy: string;
-  /** pending / ready: Wholesale only (Fleek: Pending → Ready to ship → Shipped). collecting: Imported only. */
-  status: "pending" | "ready" | "collecting" | "shipped" | "arrived" | "checked" | "lost";
+  /** pending: Wholesale only (a Fleek bundle until it ships). collecting: Imported only. */
+  status: "pending" | "collecting" | "shipped" | "arrived" | "checked" | "lost";
   started_on: string;
   shipped_on: string | null;
   arrived_on: string | null;
@@ -455,7 +455,7 @@ export function batchReturn(b: StockBatch, data: StockData) {
 
 /** The date a batch's current status started (for the Since column). */
 export const batchSince = (b: StockBatch) =>
-  (b.status === "lost" ? b.lost_on : ["collecting", "pending", "ready"].includes(b.status) ? b.started_on : b.status === "shipped" ? b.shipped_on : b.arrived_on) ?? b.started_on;
+  (b.status === "lost" ? b.lost_on : ["collecting", "pending"].includes(b.status) ? b.started_on : b.status === "shipped" ? b.shipped_on : b.arrived_on) ?? b.started_on;
 
 /** A tracking page that works for any carrier. */
 export const trackingUrl = (tracking: string) => `https://t.17track.net/en#nums=${encodeURIComponent(tracking.trim())}`;
@@ -469,19 +469,13 @@ export interface ShipForm {
   tracking: string;
 }
 
-/** Wholesale: the seller has it ready to ship (Pending → Ready to ship). */
-export async function markReady(b: StockBatch) {
-  const { error } = await supabase.from("stock_batches").update({ status: "ready" }).eq("id", b.id).eq("status", "pending");
-  if (error) throw error;
-}
-
 /** Ship: the batch is shipped, its items go In transit, and (Imported) the source's next batch starts collecting. */
 export async function shipBatch(b: StockBatch, f: ShipForm, reopen = true): Promise<number | null> {
   const blank = (s: string) => (s.trim() ? s.trim() : null);
   const { error } = await supabase.from("stock_batches").update({
     status: "shipped", shipped_on: f.shipped_on, carrier: blank(f.carrier), tracking: blank(f.tracking),
     shipping_paid: f.shipping_paid, shipping_non_gbp_fee: f.shipping_non_gbp_fee, shipping_purchase_fee: f.shipping_purchase_fee,
-  }).eq("id", b.id).in("status", ["collecting", "ready"]);
+  }).eq("id", b.id).in("status", ["collecting", "pending"]);
   if (error) throw error;
   const { error: itemsErr } = await supabase.from("stock_items").update({ status: "in_transit" }).eq("batch_id", b.id).eq("status", "paid");
   if (itemsErr) throw itemsErr;

@@ -35,7 +35,6 @@ export function BatchTag({ batch, data }: { batch: StockBatch; data: Pick<StockD
 
 const BATCH_CHIP: Record<StockBatch["status"], { label: string; colour: string; cls?: string }> = {
   pending: { label: "Pending", colour: STATUS_COLOUR.paid, cls: s.solid },
-  ready: { label: "Ready to ship", colour: "#c98500" },
   collecting: { label: "Collecting", colour: STATUS_COLOUR.paid, cls: s.solid },
   shipped: { label: "Shipped", colour: STATUS_COLOUR.in_transit },
   arrived: { label: "Arrived", colour: STATUS_COLOUR.to_check },

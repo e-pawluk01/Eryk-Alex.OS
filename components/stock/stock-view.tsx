@@ -6,7 +6,7 @@ import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench } fr
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, sourceOf, markReady, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { SettingsDialog } from "./settings";
@@ -74,8 +74,7 @@ export function StockView() {
   // The batch's next step: Ship, Arrived or Check.
   const batchStep = (b: StockBatch) => {
     const a = batchAction(b);
-    if (a === "Ready") markReady(b).then(() => { setToast(`${b.proxy} ${b.number} ready to ship`); refresh(); }, (e) => setToast(e?.message || "Couldn't save it."));
-    else if (a === "Ship") setShipping(b.id); else if (a === "Arrived") setArriving(b.id); else if (a === "Check") setChecking(b.id);
+    if (a === "Ship") setShipping(b.id); else if (a === "Arrived") setArriving(b.id); else if (a === "Check") setChecking(b.id);
   };
   const findRef = useRef<HTMLInputElement>(null);
 

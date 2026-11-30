@@ -1,12 +1,12 @@
 -- Wholesale batch statuses (Eryk, 30 Nov 2026; Stock Payments Prototype v17).
 --
---   * A Wholesale (Fleek) batch is one bundle. It doesn't collect: it goes Pending → Ready to ship
---     → Shipped → Arrived, as the Fleek app shows, then Checked after the arrival check.
+--   * A Wholesale (Fleek) batch is one bundle. It doesn't collect: it's Pending until shipped,
+--     then Shipped → Arrived → Checked like every batch.
 --   * Superbuy's price is typed in yuan; its label says "yuan" instead of "CN¥".
 
 ALTER TABLE public.stock_batches DROP CONSTRAINT stock_batches_status_check;
 ALTER TABLE public.stock_batches ADD CONSTRAINT stock_batches_status_check
-  CHECK (status IN ('pending', 'ready', 'collecting', 'shipped', 'arrived', 'checked', 'lost'));
+  CHECK (status IN ('pending', 'collecting', 'shipped', 'arrived', 'checked', 'lost'));
 
 -- Fleek batches already made were opened as Collecting: they're Pending.
 UPDATE public.stock_batches SET status = 'pending' WHERE proxy = 'Fleek' AND status = 'collecting';

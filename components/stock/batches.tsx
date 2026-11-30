@@ -11,11 +11,11 @@ import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } 
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
 
-const ACTIVE: StockBatch["status"][] = ["pending", "ready", "collecting", "shipped", "arrived"];
+const ACTIVE: StockBatch["status"][] = ["pending", "collecting", "shipped", "arrived"];
 
-/** The one thing to do next with a batch (mockup bAct): Ship, then Arrived, then Check. Fleek starts with Ready. */
+/** The one thing to do next with a batch (mockup bAct): Ship, then Arrived, then Check. */
 export const batchAction = (b: StockBatch) =>
-  b.status === "pending" ? "Ready" : b.status === "collecting" || b.status === "ready" ? "Ship" : b.status === "shipped" ? "Arrived" : b.status === "arrived" ? "Check" : null;
+  b.status === "collecting" || b.status === "pending" ? "Ship" : b.status === "shipped" ? "Arrived" : b.status === "arrived" ? "Check" : null;
 
 export function BatchList({ data, onOpen, onAction }: {
   data: StockData;
@@ -83,7 +83,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
 }) {
   const t = batchTotals(batch, data);
   const its = data.items.filter((i) => i.batch_id === batch.id).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-  const shipped = !["collecting", "pending", "ready"].includes(batch.status);
+  const shipped = !["collecting", "pending"].includes(batch.status);
   const row = (k: string, v: React.ReactNode) => <div className={s.kvr}><span>{k}</span><span>{v}</span></div>;
   const E = (v: number) => (t.est ? <span className={s.est}>~{gbp(v)}</span> : gbp(v)); // estimates: ~ and grey
   const payments = data.payments.filter((p) => p.batch_id === batch.id);
