@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench } from "lucide-react";
+import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench, X } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, sourceOf, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { SettingsDialog } from "./settings";
+import { ListingDialog } from "./generate";
 import { AddStockDialog } from "./add-stock-dialog";
 import { BatchList, BatchPanel, ShipDialog, ArriveDialog, CheckDialog, batchAction } from "./batches";
 import { ItemPanel } from "./item-panel";
@@ -34,6 +35,13 @@ function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, 
     );
   }
   if (it.status === "photos") return `Measured · ${category ?? "—"}`;
+  // Generate (Eryk, 30 Nov): Ready (blue) → Generating… → Failed (red)
+  if (it.status === "generate") {
+    const g = genState(it, data);
+    return g.state === "generating" ? <span className={s.chip} style={{ "--c": "#8a8f98" } as React.CSSProperties}>Generating…</span>
+      : g.state === "failed" ? <span className={cx(s.chip, s.bad)} title={`${g.failed.join(", ")} didn't generate`}>Failed</span>
+      : <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
+  }
   return null;
 }
 
@@ -64,6 +72,10 @@ export function StockView() {
   const [checking, setChecking] = useState<string | null>(null);
   const [wallet, setWallet] = useState(false);
   const [settings, setSettings] = useState(false);
+  // Generate: the ticked items, and the Listing pop-up after generating.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [listing, setListing] = useState<string[] | null>(null);
+  const [genBusy, setGenBusy] = useState(false);
   // Photos: the OS Photos folder (chosen once; Arc may ask to allow it again), and the open inbox.
   const [folderAsk, setFolderAsk] = useState<FolderState | null>(null);
   const [inboxDir, setInboxDir] = useState<FileSystemDirectoryHandle | null>(null);
@@ -77,6 +89,27 @@ export function StockView() {
     if (a === "Ship") setShipping(b.id); else if (a === "Arrived") setArriving(b.id); else if (a === "Check") setChecking(b.id);
   };
   const findRef = useRef<HTMLInputElement>(null);
+
+  // Generate these items one after another (Regenerate: only their failed platforms), then show what the AI wrote.
+  const runGenerate = async (its: StockItem[], regen = false) => {
+    if (!data || genBusy || !its.length) return;
+    const f = await photoFolder();
+    if (f.state !== "ok") { setFolderAsk(f); setToast("Allow OS Photos, then press Generate again"); return; }
+    setGenBusy(true); setPicked(new Set());
+    const ok: string[] = [], bad: string[] = [];
+    for (const it of its) {
+      try {
+        const r = await generateItem(it, f.dir, regen ? genState(it, data).failed : undefined);
+        ok.push(it.id); // show what did get written, even if a platform failed
+        if (r.failed.length) bad.push(it.id);
+      } catch (e: any) { bad.push(it.id); setToast(e?.message || "Generate failed"); }
+      await refresh();
+    }
+    setGenBusy(false);
+    if (bad.length && !ok.length) return;
+    setToast(bad.length ? `${bad.length} didn't fully generate` : `Generated ${ok.length}`);
+    if (ok.length) setListing(ok);
+  };
 
   // ⌘K jumps to the search box.
   useEffect(() => {
@@ -100,6 +133,7 @@ export function StockView() {
       .on("postgres_changes", { event: "*", schema: "public", table: "stock_items" }, () => refresh())
       .on("postgres_changes", { event: "*", schema: "public", table: "stock_batches" }, () => refresh())
       .on("postgres_changes", { event: "*", schema: "public", table: "stock_payments" }, () => refresh())
+      .on("postgres_changes", { event: "*", schema: "public", table: "stock_listings" }, () => refresh())
       .subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [refresh]);
@@ -146,6 +180,10 @@ export function StockView() {
         </div>
       )}
 
+      {filter === "Generate" && !q && data && (
+        <div className={s.ctx}><p>Tick items, then generate them in one go.</p></div>
+      )}
+
       {filter === "Orders" && !q && data && data.batches.length > 0 && (
         <BatchList data={data} onOpen={(b) => setOpenBatch(b.id)} onAction={batchStep} />
       )}
@@ -169,7 +207,13 @@ export function StockView() {
           const price = priceOf(it, data);
           return (
             <div key={it.id} className={cx(s.r, s.click)} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
-              <span />
+              {/* Generate: a tick to generate several in one go (not while it's generating) */}
+              {filter === "Generate" && !q && it.status === "generate" && genState(it, data).state !== "generating" ? (
+                <button className={s.rtick} aria-pressed={picked.has(it.id)} aria-label={`Select ${it.name}`}
+                  onClick={(e) => { e.stopPropagation(); setPicked((p) => { const n = new Set(p); n.has(it.id) ? n.delete(it.id) : n.add(it.id); return n; }); }}>
+                  <span className={s.box} />
+                </button>
+              ) : <span />}
               <span className={cx(s.mono, s.id)}>{it.sku || it.code}</span>
               <span className={s.nm}><span className={s.nmt}>{it.name}</span><PiecePill item={it} /></span>
               <span className={s.st}><StatusChip status={it.status} /></span>
@@ -183,6 +227,12 @@ export function StockView() {
         })}
       </div>
 
+      {filter === "Generate" && picked.size > 0 ? (
+        <div className={s.dock} style={{ justifyContent: "center" }}>
+          <button className={s.genbtn} disabled={genBusy} onClick={() => runGenerate(items.filter((i) => picked.has(i.id)))}>Generate {picked.size}</button>
+          <button className={s.addbtn} onClick={() => setPicked(new Set())} aria-label="Clear selection" title="Clear selection"><X className="w-4 h-4" /></button>
+        </div>
+      ) : (
       <div className={s.dock}>
         <div className={s.findbar}>
           <Search className="w-[15px] h-[15px] text-[#8a8a8a]" strokeWidth={2} />
@@ -193,6 +243,7 @@ export function StockView() {
           <Plus className="w-[18px] h-[18px]" strokeWidth={2} />
         </button>
       </div>
+      )}
 
       {data && openBatch && (() => {
         const b = data.batches.find((x) => x.id === openBatch);
@@ -202,7 +253,8 @@ export function StockView() {
 
       {data && openItem && (() => {
         const it = data.items.find((x) => x.id === openItem);
-        return it ? <ItemPanel item={it} data={data} onClose={() => setOpenItem(null)} onChanged={(msg) => { if (msg) setToast(msg); refresh(); }} onOpenInbox={openInbox} /> : null;
+        return it ? <ItemPanel item={it} data={data} onClose={() => setOpenItem(null)} onChanged={(msg) => { if (msg) setToast(msg); refresh(); }} onOpenInbox={openInbox}
+          onGenerate={(regen) => { setOpenItem(null); runGenerate([it], regen); }} /> : null;
       })()}
 
       {data && shipping && (() => {
@@ -239,6 +291,7 @@ export function StockView() {
         />
       )}
 
+      {listing && data && <ListingDialog ids={listing} data={data} onClose={() => setListing(null)} onCopied={setToast} />}
       {settings && data && <SettingsDialog data={data} onClose={() => setSettings(false)} onSaved={(msg) => { setToast(msg); refresh(); }} />}
       {wallet && data && <WalletDialog data={data} onClose={() => setWallet(false)} onSaved={(msg) => { setWallet(false); setToast(msg); refresh(); }} />}
 

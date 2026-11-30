@@ -318,3 +318,16 @@
 .pladd { display: flex; gap: 12px; align-items: flex-end; }
 .pladd .addbtn { box-shadow: none; backdrop-filter: none; }
 .plrow .x:disabled, .addbtn:disabled { opacity: .3; cursor: default; }
+
+/* Generate (mockup: genbtn, cpw / cpb copy buttons) */
+.genbtn { height: 40px; min-width: 156px; font-variant-numeric: tabular-nums; padding: 0 20px; border-radius: 999px; color: #fff !important; font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; background: rgba(23,23,23,.55); border: 1px solid rgba(255,255,255,.22); backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.genbtn:hover { background: rgba(40,40,40,.7); }
+.genbtn:disabled { opacity: .5; }
+.cpw { position: relative; }
+.cpw > .inp { padding-right: 42px; width: 100%; }
+.cpb { position: absolute; top: 5px; right: 5px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; border: 0; background: transparent; color: var(--dim) !important; z-index: 1; }
+.cpb:hover { background: rgba(255,255,255,.08); color: var(--fg) !important; }
+.rtick { background: none; border: 0; padding: 0; display: grid; place-items: center; }
+.rtick .box { width: 18px; height: 18px; border-radius: 6px; }
+.rtick[aria-pressed="true"] .box { background: #fff; border-color: #fff; }
+.rtick[aria-pressed="true"] .box::after { content: ""; width: 9px; height: 4px; border-left: 2.5px solid #000; border-bottom: 2.5px solid #000; transform: rotate(-45deg) translate(1px, -1px); }

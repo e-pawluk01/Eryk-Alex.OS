@@ -101,6 +101,9 @@ export interface StockItem {
   order_ref: string | null;
   pieces: number;
   piece: number;
+  /** Generate: the photo file names ticked "for the AI" (empty = the first three), and when the AI started writing. */
+  ai_photos: string[] | null;
+  generating_at: string | null;
   damaged_where: "warehouse" | "arrival" | null;
   refund: number | null;
   exit_date: string | null;
@@ -167,7 +170,11 @@ const PAYMENT_COLS = "id, batch_id, kind, paid_on, yen, paid, non_gbp_fee, purch
 /** A sale, for a batch's return (what has come back so far). */
 export interface StockSale { item_id: string; sold_price: number; fees: number | null; shipping: number | null }
 
+/** One platform's listing for an item, written at Generate (failed = the AI didn't manage it). */
+export interface StockListing { item_id: string; platform: string; title: string | null; description: string | null; failed: boolean }
+
 export interface StockData {
+  listings: StockListing[];
   items: StockItem[];
   batches: StockBatch[];
   categories: StockCategory[];
@@ -177,22 +184,24 @@ export interface StockData {
 }
 
 export async function loadStock(): Promise<StockData> {
-  const [items, batches, categories, log, settings, payments, sales] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece").order("created_at", { ascending: false }),
+  const [items, batches, categories, log, settings, payments, sales, listings] = await Promise.all([
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
     supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start", "sources"]),
     supabase.from("stock_payments").select(PAYMENT_COLS).order("created_at"),
     supabase.from("stock_sales").select("item_id, sold_price, fees, shipping").is("returned_on", null),
+    supabase.from("stock_listings").select("item_id, title, description, failed, stock_platforms(name)"),
   ]);
-  const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error;
+  const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error;
   if (err) throw err;
 
   const lastChange = new Map<string, string>();
   for (const l of log.data ?? []) if (!lastChange.has(l.item_id)) lastChange.set(l.item_id, l.created_at);
 
   return {
+    listings: (listings.data ?? []).map((l: any) => ({ item_id: l.item_id, platform: l.stock_platforms?.name ?? "", title: l.title, description: l.description, failed: l.failed })),
     items: (items.data ?? []).map((it) => ({ ...it, status_since: lastChange.get(it.id) ?? it.created_at }) as StockItem),
     batches: (batches.data ?? []) as StockBatch[],
     categories: (categories.data ?? []) as StockCategory[],
@@ -635,4 +644,46 @@ export async function photosDone(itemIds: string[]) {
   if (!itemIds.length) return;
   const { error } = await supabase.from("stock_items").update({ status: "generate" }).in("id", itemIds).eq("status", "photos");
   if (error) throw error;
+}
+
+// ---------- generate (Eryk, 30 Nov; mockup v24–29) ----------
+
+/** Where an item is in Generate: Ready, Generating… or Failed (the platforms the AI didn't manage). */
+export function genState(it: StockItem, data: StockData): { state: "ready" | "generating" | "failed"; failed: string[] } {
+  // Generating for more than 10 minutes means it stopped without saying: treat it as not running.
+  if (it.generating_at && Date.now() - new Date(it.generating_at).getTime() < 10 * 60_000) return { state: "generating", failed: [] };
+  const failed = data.listings.filter((l) => l.item_id === it.id && l.failed).map((l) => l.platform);
+  return { state: failed.length ? "failed" : "ready", failed };
+}
+
+/** The photos that go to the AI: the ticked ones, else the first three (by name). */
+export const aiPhotoNames = (it: StockItem, all: string[]) =>
+  it.ai_photos?.length ? all.filter((n) => it.ai_photos!.includes(n)) : all.slice(0, 3);
+
+/** Tick or untick a photo for the AI. */
+export async function setAiPhotos(itemId: string, names: string[]) {
+  const { error } = await supabase.from("stock_items").update({ ai_photos: names }).eq("id", itemId);
+  if (error) throw error;
+}
+
+/**
+ * Generate one item: reads its AI photos from OS Photos/<code> and sends them to the server, which writes each
+ * platform's listing (and the SKU). `only` = Regenerate just these platforms. Returns the failed platforms.
+ */
+export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle, only?: string[]): Promise<{ failed: string[]; done: boolean }> {
+  const folder = await dir.getDirectoryHandle(it.code).catch(() => null);
+  if (!folder) throw new Error(`No photos for ${it.code}: sort them in the photo inbox first.`);
+  const files: File[] = [];
+  for await (const [name, h] of (folder as any).entries()) if (h.kind === "file" && /\.(jpe?g|png|webp)$/i.test(name)) files.push(await (h as FileSystemFileHandle).getFile());
+  files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const pick = new Set(aiPhotoNames(it, files.map((f) => f.name)));
+  const form = new FormData();
+  form.append("itemId", it.id);
+  files.filter((f) => pick.has(f.name)).forEach((f) => form.append("photos", f, f.name));
+  (only ?? []).forEach((p) => form.append("only", p));
+  const { data } = await supabase.auth.getSession();
+  const res = await fetch("/api/stock/generate", { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: form });
+  const out = await res.json().catch(() => null);
+  if (!res.ok || !out?.ok) throw new Error(out?.error || `Generate failed (${res.status})`);
+  return { failed: out.failed ?? [], done: !!out.done };
 }

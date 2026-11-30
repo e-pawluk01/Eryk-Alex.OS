@@ -6,14 +6,15 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder } from "lucide-react";
 import { photoFolder, itemPhotos } from "@/lib/photos";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice } from "@/lib/stock";
+import { ListingBody } from "./generate";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
 
-type Tab = "overview" | "photos" | "details";
+type Tab = "overview" | "photos" | "listing" | "details";
 
-export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
+export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGenerate }: {
   item: StockItem;
   data: StockData;
   onClose: () => void;
@@ -21,6 +22,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
   onChanged: (msg?: string) => void;
   /** Opens the photo inbox (Photos items). */
   onOpenInbox?: () => void;
+  /** Generate: generate this item (regen = only its failed platforms). */
+  onGenerate?: (regen: boolean) => void;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [notes, setNotes] = useState(item.notes ?? "");
@@ -33,6 +36,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
   const [sent, setSent] = useState<{ cost: number; to: string } | null>(null);
   const [editing, setEditing] = useState<EditField | null>(null);
   const [busy, setBusy] = useState(false);
+  const gen = item.status === "generate" ? genState(item, data) : null;
+  const listings = data.listings.filter((l) => l.item_id === item.id);
 
   // To check, one item at a time (mockup ic-dam / ic-kept / ic-ready)
   const check = async (o: Parameters<typeof checkItems>[2] extends Map<string, infer O> ? O : never, msg: string) => {
@@ -92,7 +97,11 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
       <aside className={s.slide} role="dialog" aria-modal="true" aria-label="Item">
         <div className={s.shead}>
           <div className={s.idrow}>
-            <span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span><span style={{ flex: 1 }} />
+            <span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span>
+            {/* Generate: Generating… / Failed in the header (Eryk, 30 Nov) */}
+            {gen?.state === "generating" && <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 10 } as React.CSSProperties} role="status">Generating…</span>}
+            {gen?.state === "failed" && <span className={cx(s.chip, s.bad)} style={{ marginLeft: 10 }} title={`${gen.failed.join(", ")} didn't generate`}>Failed</span>}
+            <span style={{ flex: 1 }} />
             <button className={s.x} onClick={onClose} aria-label="Close"><X className="w-5 h-5" /></button>
           </div>
         </div>
@@ -103,7 +112,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
             {isOrder && batch && <BatchTag batch={batch} data={data} />}
           </div>
           <div className={s.ptabs} role="tablist">
-            {(["overview", "photos", "details"] as Tab[]).map((t) => (
+            {(["overview", "photos", ...(listings.some((l) => !l.failed) ? ["listing"] : []), "details"] as Tab[]).map((t) => (
               <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>
             ))}
           </div>
@@ -130,7 +139,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
               </div>
             </>
           ) : tab === "photos" ? (
-            <PhotosTab item={item} />
+            <PhotosTab item={item} pickable={gen?.state === "ready" || gen?.state === "failed"} onChanged={onChanged} />
+          ) : tab === "listing" ? (
+            <div className={s.ov}><ListingBody rows={listings} onCopied={(m) => onChanged(m)} /></div>
           ) : (
             <div className={s.kvwrap}>
               {atHome(item) && <Location item={item} onChanged={onChanged} />}
@@ -174,6 +185,11 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox }: {
         {item.status === "photos" && onOpenInbox && (
           <div className={s.foot} style={{ justifyContent: "flex-end" }}>
             <button className={s.ib} onClick={onOpenInbox} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
+          </div>
+        )}
+        {gen && gen.state !== "generating" && onGenerate && (
+          <div className={s.foot} style={{ justifyContent: "flex-end" }}>
+            <button className={s.btn} style={{ flex: "0 1 200px" }} onClick={() => onGenerate(gen.state === "failed")}>{gen.state === "failed" ? "Regenerate" : "Generate"}</button>
           </div>
         )}
         {item.status === "to_check" && (
@@ -410,7 +426,7 @@ function EditDialog({ item, data, field, onClose, onSaved }: {
 }
 
 /** The item's photos, read from its folder in OS Photos (once the folder has been allowed). */
-function PhotosTab({ item }: { item: StockItem }) {
+function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: boolean; onChanged?: (msg?: string) => void }) {
   const folder = item.code;
   const [photos, setPhotos] = useState<{ name: string; url: string }[] | null>(null);
   useEffect(() => {
@@ -430,6 +446,27 @@ function PhotosTab({ item }: { item: StockItem }) {
       <span className={s.sub}>Drag them into OS Photos / Inbox, then sort them in the photo inbox.</span>
     </div>
   );
+  // Generate: tick the photos that go to the AI (the first three until changed).
+  if (pickable) {
+    const names = photos.map((p) => p.name), on = new Set(aiPhotoNames(item, names));
+    const toggle = (n: string) => {
+      const next = new Set(on); next.has(n) ? next.delete(n) : next.add(n);
+      setAiPhotos(item.id, names.filter((x) => next.has(x))).then(() => onChanged?.(), () => onChanged?.("Couldn't save the tick"));
+    };
+    return (
+      <div className={s.ov} style={{ gap: 12 }}>
+        <div className={s.lrow}><span className={s.lbl}>For the AI · {on.size} of {photos.length} ticked</span></div>
+        <div className={s.pgrid}>
+          {photos.map((p) => (
+            <button key={p.name} className={cx(s.pimg, s.pick, on.has(p.name) && s.pk)} aria-pressed={on.has(p.name)} aria-label={`Use ${p.name} for the AI`} onClick={() => toggle(p.name)}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={p.url} alt="" /><span className={s.box} />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={s.ov} style={{ gap: 12 }}>
       <div className={s.lrow}><span className={s.lbl}>Photos · {photos.length}</span></div>
