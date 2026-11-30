@@ -112,7 +112,7 @@ export function PhotoInbox({ dir, data, onClose, onSorted }: {
     <div className={s.root}>
       <div className={s.scrim} onClick={onClose} />
       <div className={cx(s.modal, s.gapsm, s.wide, s.chkm)} role="dialog" aria-modal="true" aria-label="Photo inbox">
-        <ModalHead title={`Photo inbox · OS Photos / Inbox${photos ? ` · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : ""}`} onClose={onClose} />
+        <ModalHead title={`Photo inbox${photos ? ` · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : ""}`} onClose={onClose} />
         <div className={cx(s.inbox, s.fill)}>
           {!photos ? (
             <div className={s.center}><span className={s.sub}>{progress[1] ? `Reading photos · ${progress[0]} of ${progress[1]}` : "Reading photos"}</span></div>

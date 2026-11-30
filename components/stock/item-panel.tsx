@@ -432,7 +432,7 @@ function PhotosTab({ item }: { item: StockItem }) {
   );
   return (
     <div className={s.ov} style={{ gap: 12 }}>
-      <div className={s.lrow}><span className={s.lbl}>Photos · {photos.length}</span><span className={s.mono}>OS Photos / {folder}</span></div>
+      <div className={s.lrow}><span className={s.lbl}>Photos · {photos.length}</span></div>
       <div className={s.pgrid}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {photos.map((p) => <span key={p.name} className={s.pimg} title={p.name}><img src={p.url} alt="" /></span>)}
