@@ -188,7 +188,8 @@ export function AddStockDialog({ data, onClose, onAdded }: {
     return (
       <div className={s.seg} role="radiogroup" aria-label={`${which === "imported" ? "Imported" : "Wholesale"} source`}>
         {sourcesOf(which).map((x) => {
-          const b = collectingOf(x.name);
+          // Wholesale: every bundle is a new batch, so no number to show (Eryk, 30 Nov).
+          const b = which === "imported" ? collectingOf(x.name) : undefined;
           return (
             <button key={x.name} role="radio" aria-checked={live && cur?.name === x.name} tabIndex={live ? undefined : -1}
               className={cur?.name === x.name ? s.on : undefined}

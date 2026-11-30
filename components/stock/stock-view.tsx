@@ -6,7 +6,7 @@ import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench } fr
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { SettingsDialog } from "./settings";
@@ -207,8 +207,8 @@ export function StockView() {
 
       {data && shipping && (() => {
         const b = data.batches.find((x) => x.id === shipping);
-        return b ? <ShipDialog batch={b} onClose={() => setShipping(null)}
-          onShipped={(next) => { setShipping(null); setToast(`Batch ${b.number} shipped. Batch ${next} is collecting`); refresh(); }} /> : null;
+        return b ? <ShipDialog batch={b} reopen={sourceOf(b, data).kind === "imported"} onClose={() => setShipping(null)}
+          onShipped={(next) => { setShipping(null); setToast(next ? `${b.proxy} ${b.number} shipped. ${b.proxy} ${next} is collecting` : `${b.proxy} ${b.number} shipped`); refresh(); }} /> : null;
       })()}
 
       {data && arriving && (() => {
