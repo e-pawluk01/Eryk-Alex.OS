@@ -4,8 +4,8 @@
 --     More can be added in Stock settings → Buying, so the list lives in a setting.
 --   * A batch belongs to one source (stock_batches.proxy holds its name). Batch numbers stay one
 --     count across every source.
---   * New item codes carry the source's ID code: NK9-001, SB10-001, FL11-001. Codes already given
---     (2-001 ...) stay as they are, so their photo folders still match.
+--   * Item codes carry the source's ID code: NK9-001, SB10-001, FL11-001. Codes already given
+--     (2-001 ...) become NK2-001; there are no photo folders yet, so nothing else needs renaming.
 --   * "Bought online" is renamed One-off in the app; it stays 'online' in the data.
 
 -- Wholesale: a new way stock comes in.
@@ -27,6 +27,13 @@ BEGIN
   RETURN public.generate_next_sku(prefix);
 END;
 $$;
+
+-- Existing batch-item codes (all Neokyo so far) get the NK prefix, and their counters move with them,
+-- so the next code in a batch carries on (NK2-004 after NK2-003).
+UPDATE public.stock_items SET code = 'NK' || code WHERE code ~ '^[0-9]+-';
+INSERT INTO public.sku_sequences (prefix, last_number)
+  SELECT 'NK' || prefix, last_number FROM public.sku_sequences WHERE prefix ~ '^[0-9]+-$'
+ON CONFLICT (prefix) DO UPDATE SET last_number = GREATEST(public.sku_sequences.last_number, EXCLUDED.last_number);
 
 -- The sources. kind: imported | wholesale. where: what the "bought from" field is called.
 -- options: the Marketplace dropdown (empty = a text field). currency: what the site price is typed in.
