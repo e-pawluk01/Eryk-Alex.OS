@@ -26,7 +26,7 @@ export interface StockSource {
 export const DEFAULT_SOURCES: StockSource[] = [
   { name: "Neokyo", kind: "imported", code: "NK", currency: "¥", where: "Marketplace", colour: "#7c8cf0", options: ["Mercari", "Yahoo Auctions", "Rakuma", "Rakuten", "Amazon JP"] },
   { name: "Superbuy", kind: "imported", code: "SB", currency: "yuan", where: "Marketplace", colour: "#e8955a", options: ["Taobao", "Weidian", "1688", "Tmall"] },
-  { name: "Fleek", kind: "wholesale", code: "FL", currency: "£", where: "Seller", colour: "#4fb3a0", options: [] },
+  { name: "Fleek", kind: "wholesale", code: "FL", currency: "£", where: "Seller", colour: "#f2c94c", options: [] },
 ];
 /** Colours for sources added later, in turn. */
 export const SOURCE_COLOURS = ["#7c8cf0", "#e8955a", "#a3d36a", "#5fb7e8", "#e87ab0", "#c4a46a"];
