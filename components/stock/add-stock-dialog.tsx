@@ -3,15 +3,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, ChevronDown, Check, Wind, Scissors, Ruler } from "lucide-react";
-import { addItem, addOrder, StockData, Source, STATUS_COLOUR } from "@/lib/stock";
-import { BatchPill } from "./ui";
+import { addItem, addOrder, addWholesale, StockData, StockBatch, Source, StockSource } from "@/lib/stock";
 import s from "./stock.module.css";
 
 const cx = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(" ");
 const SOURCES: { key: Source; label: string }[] = [
   { key: "imported", label: "Imported" },
-  { key: "online", label: "Bought online" },
+  { key: "wholesale", label: "Wholesale" },
   { key: "donated", label: "Donated" },
+  { key: "online", label: "One-off" }, // was "Bought online" (Eryk, 29 Nov)
 ];
 const NEEDS = [
   { key: "steam", label: "Steam", Icon: Wind },
@@ -38,28 +38,42 @@ export function AddStockDialog({ data, onClose, onAdded }: {
 }) {
   const [src, setSrc] = useState<Source>("imported");
   const [f, setF] = useState<Form>(EMPTY);
-  const [catOpen, setCatOpen] = useState(false);
+  // Which dropdown is open: Category, or the source's Marketplace list.
+  const [openDd, setOpenDd] = useState<"cat" | "mkt" | null>(null);
+  const catOpen = openDd !== null, setCatOpen = (v: boolean) => { if (!v) setOpenDd(null); };
+  // The source picked on Imported and on Wholesale (the first one until another is tapped).
+  const [picked, setPicked] = useState<{ imported?: string; wholesale?: string }>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // After Add: just a confirmation, no code (Eryk, 27 Nov), and the batch it went into (imported only).
-  const [added, setAdded] = useState<{ batch: number | null } | null>(null);
-  // Imported: "Add another" keeps the next order on the same bank payment.
-  const [paymentId, setPaymentId] = useState<string | null>(null);
+  const [added, setAdded] = useState<{ batch: StockBatch | null } | null>(null);
+  // Imported: "Add another" keeps the next order on the same bank payment (of the same source).
+  const [payment, setPayment] = useState<{ id: string; source: string } | null>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [more, setMore] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const catBtnRef = useRef<HTMLButtonElement>(null);
+  const mktBtnRef = useRef<HTMLButtonElement>(null);
   const [catPos, setCatPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((p) => ({ ...p, [k]: v }));
   // Add waits until what's needed is filled in (imported: a site price and whole pieces), so no message pushes the pop-up taller.
-  const ready = !!f.name.trim() && (src !== "imported" || ((money(f.site_yen) ?? 0) > 0 && Number.isInteger(Number(f.pieces)) && Number(f.pieces) >= 1));
+  const bought = src === "imported" || src === "wholesale";
+  const ready = !!f.name.trim() && (!bought || ((money(f.site_yen) ?? 0) > 0 && Number.isInteger(Number(f.pieces)) && Number(f.pieces) >= 1));
 
-  // The batch new imports go into: the collecting one, or the number it will get.
-  const collecting = data.batches.find((b) => b.status === "collecting");
-  const batchNo = collecting?.number ?? Math.max(0, ...data.batches.map((b) => b.number)) + 1;
+  // Imported / Wholesale: the sources of that kind, and the one picked. Its item goes into that source's collecting batch (or starts one).
+  const sourcesOf = (k: "imported" | "wholesale") => data.settings.sources.filter((x) => x.kind === k);
+  const sourceFor = (k: Source): StockSource | undefined => {
+    if (k !== "imported" && k !== "wholesale") return undefined;
+    const list = sourcesOf(k);
+    return list.find((x) => x.name === picked[k]) ?? list[0];
+  };
+  const source = sourceFor(src);
+  const collectingOf = (name: string) => data.batches.find((b) => b.status === "collecting" && b.proxy === name);
+  // Sellers used before, suggested as you type.
+  const sellers = [...new Set(data.items.filter((i) => i.source === "wholesale" && i.bought_on).map((i) => i.bought_on!))];
   const categories = data.categories.filter((c) => c.active);
   const catName = categories.find((c) => c.id === f.category_id)?.name;
 
@@ -85,14 +99,16 @@ export function AddStockDialog({ data, onClose, onAdded }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [catOpen, onClose]);
 
-  const openCat = () => {
-    const r = catBtnRef.current?.getBoundingClientRect();
+  const openList = (which: "cat" | "mkt") => {
+    const r = (which === "cat" ? catBtnRef : mktBtnRef).current?.getBoundingClientRect();
     if (!r) return;
-    const listH = Math.min(260, categories.length * 38 + 8);
+    const n = which === "cat" ? categories.length : (source?.options.length ?? 0);
+    const listH = Math.min(260, n * 38 + 8);
     const up = r.bottom + 6 + listH > window.innerHeight - 8;
     setCatPos({ top: up ? r.top - 6 - listH : r.bottom + 6, left: r.left, width: r.width });
-    setCatOpen(true);
+    setOpenDd(which);
   };
+  const openCat = () => openList("cat");
 
   const save = async (another: boolean) => {
     if (!ready || saving) return;
@@ -100,15 +116,20 @@ export function AddStockDialog({ data, onClose, onAdded }: {
     setSaving(true);
     setError(null);
     try {
-      if (src === "imported") {
-        const r = await addOrder({ name: f.name, brand: f.brand, category_id: f.category_id, site_yen: Math.round(yen!), pieces, bought_on: f.bought_on, link: f.link }, paymentId);
-        setPaymentId(another ? r.paymentId : null);
+      let batch: StockBatch | null = null;
+      const order = { name: f.name, brand: f.brand, category_id: f.category_id, pieces, bought_on: f.bought_on, link: f.link };
+      if (src === "imported" && source) {
+        const r = await addOrder({ ...order, site_yen: Math.round(yen!) }, payment?.source === source.name ? payment.id : null, source);
+        setPayment(another ? { id: r.paymentId, source: source.name } : null);
+        batch = r.batch;
+      } else if (src === "wholesale" && source) {
+        batch = (await addWholesale({ ...order, price: yen! }, source)).batch;
       } else {
         await addItem({ source: src, name: f.name, brand: f.brand, category_id: f.category_id, bought_on: f.bought_on, item_cost: money(f.item_cost), needs: f.needs });
       }
       onAdded(another);
       if (another) { setF(EMPTY); scrollRef.current?.scrollTo({ top: 0 }); }
-      else setAdded({ batch: src === "imported" ? batchNo : null });
+      else setAdded({ batch });
     } catch (e: any) {
       setError(e?.message || "Couldn't add it.");
     } finally {
@@ -137,8 +158,8 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       <span>Category</span>
       <div className={s.dd}>
         <button type="button" ref={live ? catBtnRef : undefined} tabIndex={live ? undefined : -1}
-          className={cx(s.inp, s.ddb)} aria-haspopup="listbox" aria-expanded={live && catOpen} aria-label="Category"
-          onClick={live ? () => (catOpen ? setCatOpen(false) : openCat()) : undefined}>
+          className={cx(s.inp, s.ddb)} aria-haspopup="listbox" aria-expanded={live && openDd === "cat"} aria-label="Category"
+          onClick={live ? () => (openDd === "cat" ? setOpenDd(null) : openCat()) : undefined}>
           <span className={live && catName ? "" : s.ddph}>{(live && catName) || "Choose"}</span>
           <ChevronDown className="w-[14px] h-[14px]" />
         </button>
@@ -161,17 +182,64 @@ export function AddStockDialog({ data, onClose, onAdded }: {
     </div>
   );
 
+  // The source pills (Eryk, 29 Nov): same pills as the tabs, with the collecting batch's number. No label needed.
+  const srcRow = (which: "imported" | "wholesale", live: boolean) => {
+    const cur = sourceFor(which);
+    return (
+      <div className={s.seg} role="radiogroup" aria-label={`${which === "imported" ? "Imported" : "Wholesale"} source`}>
+        {sourcesOf(which).map((x) => {
+          const b = collectingOf(x.name);
+          return (
+            <button key={x.name} role="radio" aria-checked={live && cur?.name === x.name} tabIndex={live ? undefined : -1}
+              className={cur?.name === x.name ? s.on : undefined}
+              onClick={live ? () => { setPicked((p) => ({ ...p, [which]: x.name })); set("bought_on", ""); setOpenDd(null); } : undefined}>
+              {x.name}{b ? ` ${b.number}` : ""}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
+  // Marketplace: the source's list as a dropdown (a text field if it has none).
+  const mktSel = (src2: StockSource | undefined, live: boolean) => src2 && src2.options.length ? (
+    <div className={s.fo}>
+      <span>{src2.where}</span>
+      <div className={s.dd}>
+        <button type="button" ref={live ? mktBtnRef : undefined} tabIndex={live ? undefined : -1}
+          className={cx(s.inp, s.ddb)} aria-haspopup="listbox" aria-expanded={live && openDd === "mkt"} aria-label={src2.where}
+          onClick={live ? () => (openDd === "mkt" ? setOpenDd(null) : openList("mkt")) : undefined}>
+          <span className={live && f.bought_on ? "" : s.ddph}>{(live && f.bought_on) || "Choose"}</span>
+          <ChevronDown className="w-[14px] h-[14px]" />
+        </button>
+      </div>
+    </div>
+  ) : field(src2?.where ?? "Marketplace", "bought_on", live);
+
   const fields = (which: Source, live: boolean) => which === "imported" ? (
     <>
-      <div className={s.addto}>
-        <span>Added to:</span><BatchPill n={batchNo} />
-        <span className={cx(s.chip, s.solid)} style={{ "--c": STATUS_COLOUR.paid } as React.CSSProperties}>Collecting</span>
-      </div>
+      {srcRow("imported", live)}
       {field("Name", "name", live)}
       <div className={s.g2}>{catSel(live)}{field("Brand", "brand", live)}</div>
-      {/* The site price in yen and how many pieces (a bundle). The bank's lines go on the payment, on the batch (Eryk, 27 Nov). */}
-      <div className={s.g2}>{field("Site price ¥", "site_yen", live, "numeric")}{field("Pieces", "pieces", live, "numeric")}</div>
-      <div className={s.g2}>{field("Marketplace", "bought_on", live)}{field("Link", "link", live)}</div>
+      {/* The site price in the source's currency and how many pieces (a bundle). The bank's lines go on the payment (Eryk, 27 Nov). */}
+      <div className={s.g2}>{field(`Site price ${sourceFor("imported")?.currency ?? "¥"}`, "site_yen", live, "numeric")}{field("Pieces", "pieces", live, "numeric")}</div>
+      <div className={s.g2}>{mktSel(sourceFor("imported"), live)}{field("Link", "link", live)}</div>
+    </>
+  ) : which === "wholesale" ? (
+    <>
+      {srcRow("wholesale", live)}
+      {field("Name", "name", live)}
+      <div className={s.g2}>{catSel(live)}{field("Brand", "brand", live)}</div>
+      <div className={s.g2}>{field(`Price ${sourceFor("wholesale")?.currency ?? "£"}`, "site_yen", live, "decimal")}{field("Pieces", "pieces", live, "numeric")}</div>
+      <div className={s.g2}>
+        <label className={s.fo}>
+          <span>{sourceFor("wholesale")?.where ?? "Seller"}</span>
+          <input className={s.inp} aria-label="Seller" list={live ? "stock-sellers" : undefined} tabIndex={live ? undefined : -1}
+            value={live ? f.bought_on : ""} readOnly={!live} onChange={live ? (e) => set("bought_on", e.target.value) : undefined} />
+          {live && <datalist id="stock-sellers">{sellers.map((x) => <option key={x} value={x} />)}</datalist>}
+        </label>
+        {field("Link", "link", live)}
+      </div>
     </>
   ) : which === "online" ? (
     <>
@@ -193,7 +261,7 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       {SOURCES.map((o) => (
         <button key={o.key} role="radio" aria-checked={src === o.key} tabIndex={live ? undefined : -1}
           className={src === o.key ? s.on : undefined}
-          onClick={live ? () => { setSrc(o.key); setError(null); setCatOpen(false); } : undefined}>
+          onClick={live ? () => { setSrc(o.key); setError(null); setOpenDd(null); set("bought_on", ""); } : undefined}>
           {o.label}
         </button>
       ))}
@@ -217,9 +285,9 @@ export function AddStockDialog({ data, onClose, onAdded }: {
             className="pointer-events-auto relative bg-zinc-950/80 backdrop-blur-3xl border border-white/5 rounded-2xl w-[90%] max-w-sm shadow-2xl shadow-black/50 animate-in fade-in zoom-in-[0.98] duration-300 slide-in-from-bottom-4 p-6 flex flex-col items-center gap-3 text-center">
             <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent rounded-t-2xl" />
             <span className="text-[9px] uppercase tracking-widest text-emerald-400/80 font-semibold">Added</span>
-            {added.batch != null && (
+            {added.batch && (
               <span className="text-[10px] text-white/40 flex items-center justify-center gap-1">
-                <Check className="w-3 h-3" /> Batch {added.batch} · Collecting
+                <Check className="w-3 h-3" /> {added.batch.proxy} {added.batch.number} · Collecting
               </span>
             )}
             <button onClick={onClose} style={{ color: "#000" }}
@@ -230,7 +298,7 @@ export function AddStockDialog({ data, onClose, onAdded }: {
         </div>
       ) : (
         <div className={s.modal} role="dialog" aria-modal="true" aria-label="Add stock" style={height ? { height: `min(${height}px, calc(100dvh - 48px))` } : undefined}
-          onPointerDown={(e) => { if (catOpen && !catBtnRef.current?.contains(e.target as Node)) setCatOpen(false); }}>
+          onPointerDown={(e) => { const t = e.target as Node; if (catOpen && !catBtnRef.current?.contains(t) && !mktBtnRef.current?.contains(t)) setCatOpen(false); }}>
           {head("Add stock")}
           {seg(true)}
           <div ref={scrollRef} className={cx(s.addscroll, more && s.more)} onScroll={() => { checkFade(); setCatOpen(false); }}>{fields(src, true)}</div>
@@ -248,7 +316,17 @@ export function AddStockDialog({ data, onClose, onAdded }: {
         {buttons(false)}
       </div>
 
-      {catOpen && catPos && (
+      {openDd === "mkt" && catPos && source && (
+        <div className={s.ddm} role="listbox" aria-label={source.where} style={catPos}>
+          {source.options.map((o) => (
+            <button key={o} type="button" role="option" aria-selected={o === f.bought_on}
+              onClick={() => { set("bought_on", o); setOpenDd(null); }}>
+              <span>{o}</span>{o === f.bought_on && <Check className="w-[14px] h-[14px]" />}
+            </button>
+          ))}
+        </div>
+      )}
+      {openDd === "cat" && catPos && (
         <div className={s.ddm} role="listbox" aria-label="Category" style={catPos}>
           {categories.map((c) => (
             <button key={c.id} type="button" role="option" aria-selected={c.id === f.category_id}
