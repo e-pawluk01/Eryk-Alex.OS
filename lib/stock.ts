@@ -84,6 +84,8 @@ export interface StockItem {
   purchase_fee: number | null;
   item_cost: number | null;
   current_price: number | null;
+  listed_price: number | null;
+  est_sale: number | null;
   needs_steam: boolean; steam_done: boolean;
   needs_repair: boolean; repair_done: boolean;
   needs_measure: boolean; measure_done: boolean;
@@ -173,7 +175,11 @@ export interface StockSale { item_id: string; sold_price: number; fees: number |
 /** One platform's listing for an item, written at Generate (failed = the AI didn't manage it). */
 export interface StockListing { item_id: string; platform: string; title: string | null; description: string | null; failed: boolean }
 
+/** A selling platform (Vinted, Depop, eBay). */
+export interface StockPlatform { id: string; name: string }
+
 export interface StockData {
+  platforms: StockPlatform[];
   listings: StockListing[];
   items: StockItem[];
   batches: StockBatch[];
@@ -184,8 +190,8 @@ export interface StockData {
 }
 
 export async function loadStock(): Promise<StockData> {
-  const [items, batches, categories, log, settings, payments, sales, listings] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at").order("created_at", { ascending: false }),
+  const [items, batches, categories, log, settings, payments, sales, listings, platforms] = await Promise.all([
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at, listed_price, est_sale").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
@@ -193,14 +199,16 @@ export async function loadStock(): Promise<StockData> {
     supabase.from("stock_payments").select(PAYMENT_COLS).order("created_at"),
     supabase.from("stock_sales").select("item_id, sold_price, fees, shipping").is("returned_on", null),
     supabase.from("stock_listings").select("item_id, title, description, failed, stock_platforms(name)"),
+    supabase.from("stock_platforms").select("id, name").eq("active", true).order("created_at"),
   ]);
-  const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error;
+  const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error || platforms.error;
   if (err) throw err;
 
   const lastChange = new Map<string, string>();
   for (const l of log.data ?? []) if (!lastChange.has(l.item_id)) lastChange.set(l.item_id, l.created_at);
 
   return {
+    platforms: (platforms.data ?? []) as StockPlatform[],
     listings: (listings.data ?? []).map((l: any) => ({ item_id: l.item_id, platform: l.stock_platforms?.name ?? "", title: l.title, description: l.description, failed: l.failed })),
     items: (items.data ?? []).map((it) => ({ ...it, status_since: lastChange.get(it.id) ?? it.created_at }) as StockItem),
     batches: (batches.data ?? []) as StockBatch[],
@@ -686,4 +694,20 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
   const out = await res.json().catch(() => null);
   if (!res.ok || !out?.ok) throw new Error(out?.error || `Generate failed (${res.status})`);
   return { failed: out.failed ?? [], done: !!out.done };
+}
+
+// ---------- upload (mockup: Upload → Uploaded) ----------
+
+/**
+ * Uploaded: it went up on these platforms at this price. It goes Live and its clock starts (new, no stage yet;
+ * Stage 1 is due after the stage timings). The listed price never changes; the current price is what drops later.
+ */
+export async function markUploaded(it: StockItem, platformIds: string[], listed: number, estSale: number | null) {
+  const day = today();
+  const { error: pErr } = await supabase.from("stock_item_platforms").insert(platformIds.map((platform_id) => ({ item_id: it.id, platform_id, up_on: day })));
+  if (pErr) throw pErr;
+  const { error } = await supabase.from("stock_items").update({
+    status: "live", listed_price: listed, current_price: listed, est_sale: estSale, stage: null, stage_date: day,
+  }).eq("id", it.id).eq("status", "upload");
+  if (error) throw error;
 }
