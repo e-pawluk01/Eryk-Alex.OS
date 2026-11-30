@@ -39,6 +39,7 @@
 /* "1 of 14": one width, and in the list pinned to the right of the name column, so every pill lines up (Eryk, 30 Nov) */
 .ppill { margin-left: 6px; min-width: 64px; justify-content: center; }
 .r .nm .ppill { margin-left: auto; padding-left: 9px; }
+.r .nm { padding-right: 28px; } /* room between the pill and Status (Eryk, 30 Nov) */
 .r .nmt { margin-right: 10px; }
 .r .info { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; }
 .r .pr, .r .since { text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
