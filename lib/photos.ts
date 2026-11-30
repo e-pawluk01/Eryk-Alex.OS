@@ -53,12 +53,24 @@ export const photosSupported = () => typeof window !== "undefined" && "showDirec
 export interface InboxPhoto {
   name: string;   // file name in Inbox
   taken: number;  // when it was taken (ms), from the photo itself, else the file date
-  jpg: Blob;      // what gets saved: HEIC converted to JPG (quality 95%), JPGs as they are
+  jpg: Blob;      // what gets saved: HEIC, PNG and WebP converted to JPG (quality 95%), JPGs as they are
   url: string;    // for showing it
 }
 
-const IMAGE = /\.(heic|heif|jpe?g|png)$/i;
+const IMAGE = /\.(heic|heif|jpe?g|png|webp)$/i;
 const isHeicName = (n: string) => /\.(heic|heif)$/i.test(n);
+const isJpgName = (n: string) => /\.jpe?g$/i.test(n);
+
+/** PNG / WebP → a real JPG (95%), since every photo is saved as <code>-NN.jpg. */
+async function toJpg(f: File): Promise<Blob> {
+  const img = await createImageBitmap(f);
+  const c = document.createElement("canvas");
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); // transparent parts become white, not black
+  g.drawImage(img, 0, 0);
+  return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error(`Couldn't convert ${f.name}`))), "image/jpeg", 0.95));
+}
 
 /** Reads every photo in OS Photos/Inbox, oldest first. `onProgress` gets (done, total). */
 export async function readInbox(dir: Dir, onProgress?: (done: number, total: number) => void): Promise<InboxPhoto[]> {
@@ -78,7 +90,7 @@ export async function readInbox(dir: Dir, onProgress?: (done: number, total: num
       const d = meta?.DateTimeOriginal ?? meta?.CreateDate;
       if (d instanceof Date && !isNaN(d.getTime())) taken = d.getTime();
     } catch { /* keep the file date */ }
-    const jpg = isHeicName(f.name) ? await heicTo({ blob: f, type: "image/jpeg", quality: 0.95 }) : f;
+    const jpg = isHeicName(f.name) ? await heicTo({ blob: f, type: "image/jpeg", quality: 0.95 }) : isJpgName(f.name) ? f : await toJpg(f);
     out.push({ name: f.name, taken, jpg, url: URL.createObjectURL(jpg) });
     onProgress?.(++done, files.length);
   }
