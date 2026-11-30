@@ -27,12 +27,15 @@
 
 /* list */
 .list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
-.rowh, .r { display: grid; grid-template-columns: 16px 84px minmax(160px,1.2fr) minmax(100px,1fr) minmax(130px,1fr) minmax(56px,.6fr) minmax(56px,.6fr) 76px; gap: 12px; align-items: center; padding: 0 14px; }
+.rowh, .r { display: grid; grid-template-columns: 16px 84px minmax(200px,1.6fr) minmax(100px,1fr) minmax(150px,1fr) minmax(56px,.6fr) minmax(56px,.6fr) 76px; gap: 12px; align-items: center; padding: 0 14px; }
 .rowh { height: 34px; border-bottom: 1px solid var(--line); }
 .rowh .c { text-align: center; }
 .r { width: 100%; min-height: 46px; border-bottom: 1px solid var(--line2); font-size: 14px; }
 .r:last-child { border-bottom: 0; }
-.r .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.r .nm { display: flex; align-items: center; min-width: 0; }
+/* only the name is cut off; the "1 of 3" pill always shows (Eryk, 30 Nov) */
+.r .nmt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.r .nm .chip { flex: none; }
 .r .info { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; min-width: 0; overflow: hidden; }
 .r .pr, .r .since { text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
 .r .since { color: var(--muted); }

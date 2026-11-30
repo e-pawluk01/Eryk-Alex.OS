@@ -25,7 +25,7 @@ export interface StockSource {
 }
 export const DEFAULT_SOURCES: StockSource[] = [
   { name: "Neokyo", kind: "imported", code: "NK", currency: "¥", where: "Marketplace", colour: "#7c8cf0", options: ["Mercari", "Yahoo Auctions", "Rakuma", "Rakuten", "Amazon JP"] },
-  { name: "Superbuy", kind: "imported", code: "SB", currency: "CN¥", where: "Marketplace", colour: "#e8955a", options: ["Taobao", "Weidian", "1688", "Tmall"] },
+  { name: "Superbuy", kind: "imported", code: "SB", currency: "yuan", where: "Marketplace", colour: "#e8955a", options: ["Taobao", "Weidian", "1688", "Tmall"] },
   { name: "Fleek", kind: "wholesale", code: "FL", currency: "£", where: "Seller", colour: "#a3d36a", options: [] },
 ];
 /** Colours for sources added later, in turn. */
@@ -38,7 +38,8 @@ export interface StockBatch {
   id: string;
   number: number;
   proxy: string;
-  status: "collecting" | "shipped" | "arrived" | "checked" | "lost";
+  /** pending / ready: Wholesale only (Fleek: Pending → Ready to ship → Shipped). collecting: Imported only. */
+  status: "pending" | "ready" | "collecting" | "shipped" | "arrived" | "checked" | "lost";
   started_on: string;
   shipped_on: string | null;
   arrived_on: string | null;
@@ -222,13 +223,13 @@ export async function collectingBatch(source = "Neokyo"): Promise<StockBatch> {
 }
 
 /** Opens a new batch for a source with the next number (one count across all sources). */
-export async function newBatch(source: string): Promise<StockBatch> {
+export async function newBatch(source: string, status: StockBatch["status"] = "collecting"): Promise<StockBatch> {
   const { data: last } = await supabase.from("stock_batches").select("number").order("number", { ascending: false }).limit(1).maybeSingle();
   const { data: made, error: makeErr } = await supabase.from("stock_batches")
-    .insert({ number: (last?.number ?? 0) + 1, proxy: source }).select(BATCH_COLS).single();
+    .insert({ number: (last?.number ?? 0) + 1, proxy: source, status }).select(BATCH_COLS).single();
   if (makeErr) {
     // Someone else took that number at the same moment: try the next one.
-    if (makeErr.code === "23505") return newBatch(source);
+    if (makeErr.code === "23505") return newBatch(source, status);
     throw makeErr;
   }
   return made as StockBatch;
@@ -305,7 +306,7 @@ export const NEOKYO_ORDER_FEE = 350;
 export const YEN_PER_GBP = 200;
 
 /** For estimates only: about how much of each currency £1 buys, card charges included. Others wait for the bank's lines. */
-const PER_GBP: Record<string, number> = { "¥": YEN_PER_GBP, "CN¥": 9.6 };
+const PER_GBP: Record<string, number> = { "¥": YEN_PER_GBP, "CN¥": 9.6, yuan: 9.6 };
 
 /** The source an item's batch belongs to. */
 const itemSource = (i: StockItem, data: StockData) => { const b = data.batches.find((x) => x.id === i.batch_id); return b ? sourceOf(b, data) : undefined; };
@@ -376,7 +377,7 @@ export async function addOrder(o: NewOrder, paymentId: string | null, src: Stock
  * nothing else joins it. No bank fee lines; the price is split evenly between its pieces.
  */
 export async function addWholesale(o: Omit<NewOrder, "site_yen"> & { price: number }, src: StockSource): Promise<{ codes: string[]; batch: StockBatch }> {
-  const batch = await newBatch(src.name);
+  const batch = await newBatch(src.name, "pending");
   const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
   const order_ref = crypto.randomUUID(), codes: string[] = [], each = Math.round(o.price / o.pieces * 100) / 100;
   for (let k = 1; k <= o.pieces; k++) {
@@ -454,7 +455,7 @@ export function batchReturn(b: StockBatch, data: StockData) {
 
 /** The date a batch's current status started (for the Since column). */
 export const batchSince = (b: StockBatch) =>
-  (b.status === "lost" ? b.lost_on : b.status === "collecting" ? b.started_on : b.status === "shipped" ? b.shipped_on : b.arrived_on) ?? b.started_on;
+  (b.status === "lost" ? b.lost_on : ["collecting", "pending", "ready"].includes(b.status) ? b.started_on : b.status === "shipped" ? b.shipped_on : b.arrived_on) ?? b.started_on;
 
 /** A tracking page that works for any carrier. */
 export const trackingUrl = (tracking: string) => `https://t.17track.net/en#nums=${encodeURIComponent(tracking.trim())}`;
@@ -468,13 +469,19 @@ export interface ShipForm {
   tracking: string;
 }
 
+/** Wholesale: the seller has it ready to ship (Pending → Ready to ship). */
+export async function markReady(b: StockBatch) {
+  const { error } = await supabase.from("stock_batches").update({ status: "ready" }).eq("id", b.id).eq("status", "pending");
+  if (error) throw error;
+}
+
 /** Ship: the batch is shipped, its items go In transit, and (Imported) the source's next batch starts collecting. */
 export async function shipBatch(b: StockBatch, f: ShipForm, reopen = true): Promise<number | null> {
   const blank = (s: string) => (s.trim() ? s.trim() : null);
   const { error } = await supabase.from("stock_batches").update({
     status: "shipped", shipped_on: f.shipped_on, carrier: blank(f.carrier), tracking: blank(f.tracking),
     shipping_paid: f.shipping_paid, shipping_non_gbp_fee: f.shipping_non_gbp_fee, shipping_purchase_fee: f.shipping_purchase_fee,
-  }).eq("id", b.id).eq("status", "collecting");
+  }).eq("id", b.id).in("status", ["collecting", "ready"]);
   if (error) throw error;
   const { error: itemsErr } = await supabase.from("stock_items").update({ status: "in_transit" }).eq("batch_id", b.id).eq("status", "paid");
   if (itemsErr) throw itemsErr;

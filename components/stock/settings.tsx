@@ -4,7 +4,7 @@
 // (Eryk, 29 Nov). Imported = proxies, Wholesale = sellers. More can be added; a source with batches can't be removed.
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, X, Check, ChevronDown } from "lucide-react";
+import { X } from "lucide-react";
 import { StockData, StockSource, saveSources, SOURCE_COLOURS } from "@/lib/stock";
 import { ModalHead, cx, cvar } from "./ui";
 import s from "./stock.module.css";
@@ -44,23 +44,47 @@ export function SettingsDialog({ data, onClose, onSaved }: { data: StockData; on
 
 function SourcesDialog({ kind, data, onBack, onSaved }: { kind: Kind; data: StockData; onBack: () => void; onSaved: (msg: string) => void }) {
   const all = data.settings.sources, list = all.filter((x) => x.kind === kind);
+  // The list, and Add source opens its own small form (Eryk, 30 Nov: redone).
+  const [adding, setAdding] = useState(false);
   const [f, setF] = useState({ name: "", code: "", currency: "" });
   const [where, setWhere] = useState<StockSource["where"]>(kind === "wholesale" ? "Seller" : "Marketplace");
-  const [whereOpen, setWhereOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = f.name.trim(), code = f.code.trim().toUpperCase(), currency = f.currency.trim();
   const taken = all.some((x) => x.name.toLowerCase() === name.toLowerCase() || x.code === code);
-  // + waits until it's filled in properly, so no message pushes the pop-up taller.
+  // Add waits until it's filled in properly, so no message pushes the pop-up taller.
   const ok = !!name && /^[A-Z]{1,4}$/.test(code) && !!currency && !taken;
   const hasBatches = (n: string) => data.batches.some((b) => b.proxy === n);
 
   const save = async (next: StockSource[], msg: string) => {
     setSaving(true); setError(null);
-    try { await saveSources(next); onSaved(msg); }
+    try { await saveSources(next); setSaving(false); setAdding(false); setF({ name: "", code: "", currency: "" }); onSaved(msg); }
     catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
   };
   const add = () => ok && !saving && save([...all, { name, kind, code, currency, where, colour: SOURCE_COLOURS[all.length % SOURCE_COLOURS.length], options: [] }], `${name} added`);
+
+  if (adding) return (
+    <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label={`Add ${kind} source`}>
+      <ModalHead title={`Add ${kind} source`} onClose={() => setAdding(false)} />
+      <div className={s.g2}>
+        <label className={s.fo}><span>Name</span><input className={s.inp} aria-label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+        <label className={s.fo}><span>ID code</span><input className={s.inp} aria-label="ID code" maxLength={4} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>
+      </div>
+      <div className={s.g2}>
+        <label className={s.fo}><span>Currency</span><input className={s.inp} aria-label="Currency" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })} /></label>
+        <div className={s.fo}>
+          <span>Bought from</span>
+          <div className={s.seg} role="radiogroup" aria-label="Bought from">
+            {(["Marketplace", "Seller"] as const).map((o) => (
+              <button key={o} type="button" role="radio" aria-checked={o === where} className={o === where ? s.on : undefined} onClick={() => setWhere(o)}>{o}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {error && <div className={s.err}>{error}</div>}
+      <button className={s.btnw} disabled={!ok || saving} onClick={add}>Add</button>
+    </div>
+  );
 
   return (
     <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label={`${KIND_LABEL[kind]} sources`}>
@@ -79,34 +103,8 @@ function SourcesDialog({ kind, data, onBack, onSaved }: { kind: Kind; data: Stoc
           </div>
         ))}
       </div>
-      <div className={s.g2}>
-        <label className={s.fo}><span>Name</span><input className={s.inp} aria-label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-        <label className={s.fo}><span>ID code</span><input className={s.inp} aria-label="ID code" maxLength={4} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>
-      </div>
-      <div className={s.pladd}>
-        <div className={s.g2} style={{ flex: 1 }}>
-          <label className={s.fo}><span>Currency</span><input className={s.inp} aria-label="Currency" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })} /></label>
-          <div className={s.fo}>
-            <span>Bought from</span>
-            <div className={s.dd} style={{ position: "relative" }}>
-              <button type="button" className={cx(s.inp, s.ddb)} aria-haspopup="listbox" aria-expanded={whereOpen} aria-label="Bought from" onClick={() => setWhereOpen(!whereOpen)}>
-                <span>{where}</span><ChevronDown className="w-[14px] h-[14px]" />
-              </button>
-              {whereOpen && (
-                <div className={s.ddm} role="listbox" aria-label="Bought from" style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, right: 0 }}>
-                  {(["Marketplace", "Seller"] as const).map((o) => (
-                    <button key={o} type="button" role="option" aria-selected={o === where} onClick={() => { setWhere(o); setWhereOpen(false); }}>
-                      <span>{o}</span>{o === where && <Check className="w-[14px] h-[14px]" />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-        <button className={s.addbtn} disabled={!ok || saving} onClick={add} aria-label="Add source" title="Add source"><Plus className="w-[18px] h-[18px]" /></button>
-      </div>
       {error && <div className={s.err}>{error}</div>}
+      <button className={s.btn} onClick={() => setAdding(true)}>Add source</button>
     </div>
   );
 }
