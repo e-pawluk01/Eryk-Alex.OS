@@ -74,7 +74,9 @@ export async function POST(request: Request) {
       await db.from('stock_listings').delete().eq('item_id', itemId).eq('platform_id', r.p.id);
       if ('out' in r && r.out) {
         const c = r.out.content as any;
-        const description = r.p.name === 'Vinted' ? buildVintedText({ ...c, ...base }) : buildDepopText({ ...c, ...base });
+        const full = r.p.name === 'Vinted' ? buildVintedText({ ...c, ...base }) : buildDepopText({ ...c, ...base });
+        // The templates open with the title; in Stock the title has its own field, so the description starts after it (Eryk, 30 Nov).
+        const description = full.slice(full.indexOf('\n\n') + 2);
         await db.from('stock_listings').insert({ item_id: itemId, platform_id: r.p.id, title: c.title, description, model });
       } else {
         await db.from('stock_listings').insert({ item_id: itemId, platform_id: r.p.id, model, failed: true });
