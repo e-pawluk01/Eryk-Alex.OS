@@ -42,6 +42,8 @@ function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, 
       : g.state === "failed" ? <span className={cx(s.chip, s.bad)} title={`${g.failed.join(", ")} didn't generate`}>Failed</span>
       : <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   }
+  // Upload (Eryk, 30 Nov): waiting to be uploaded is Ready, the same pill as Generate.
+  if (it.status === "upload") return <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   return null;
 }
 
