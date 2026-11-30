@@ -171,7 +171,7 @@ export function StockView() {
             <div key={it.id} className={cx(s.r, s.click)} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
               <span />
               <span className={cx(s.mono, s.id)}>{it.sku || it.code}</span>
-              <span className={s.nm}>{it.name}<PiecePill item={it} /></span>
+              <span className={s.nm}><span className={s.nmt}>{it.name}</span><PiecePill item={it} /></span>
               <span className={s.st}><StatusChip status={it.status} /></span>
               <span className={s.info}>{infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
               <span className={s.since} title={`${since} days in ${STATUS_LABEL[it.status]}`}>{since}d</span>
