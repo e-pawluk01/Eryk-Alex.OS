@@ -30,7 +30,13 @@ export function PhotoFolderDialog({ folder, onClose, onReady }: {
   const go = async () => {
     setError(null);
     try {
-      if (folder.state === "ask") { if (await allowFolder(folder.dir)) onReady(folder.dir); else setError("Arc didn't allow it."); }
+      if (folder.state === "ask") {
+        // Ask the browser to allow the folder it remembers. Some browsers (Arc) never answer or refuse silently:
+        // then open the folder picker straight away (it starts in OS Photos), which allows it again.
+        let ok = false;
+        try { ok = await Promise.race([allowFolder(folder.dir), new Promise<boolean>((r) => setTimeout(() => r(false), 1500))]); } catch { /* fall through to the picker */ }
+        onReady(ok ? folder.dir : await chooseFolder());
+      }
       else onReady(await chooseFolder());
     } catch (e: any) { if (e?.name !== "AbortError") setError(e?.message || "Couldn't open the folder."); }
   };
