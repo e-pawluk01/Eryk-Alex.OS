@@ -98,6 +98,10 @@ export function StockView() {
     const f = await photoFolder();
     if (f.state !== "ok") { setFolderAsk(f); setToast("Allow OS Photos, then press Generate again"); return; }
     setGenBusy(true); setPicked(new Set());
+    // Straight away: a message at the bottom, and Generating… on the items (the server confirms it as it starts).
+    setToast(`Generating ${its.length} item${its.length === 1 ? "" : "s"}…`);
+    const now = new Date().toISOString(), ids = new Set(its.map((i) => i.id));
+    setData((d) => d && { ...d, items: d.items.map((i) => (ids.has(i.id) ? { ...i, generating_at: now } : i)) });
     const ok: string[] = [], bad: string[] = [];
     for (const it of its) {
       try {
@@ -180,10 +184,6 @@ export function StockView() {
           <p>{items.filter((it) => it.status === "photos").length} items waiting</p>
           <button className={s.ib} onClick={openInbox} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
         </div>
-      )}
-
-      {filter === "Generate" && !q && data && (
-        <div className={s.ctx}><p>Tick items, then generate them in one go.</p></div>
       )}
 
       {filter === "Orders" && !q && data && data.batches.length > 0 && (
