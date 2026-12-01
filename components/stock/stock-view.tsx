@@ -6,7 +6,7 @@ import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench, X }
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { SettingsDialog } from "./settings";
@@ -42,10 +42,27 @@ function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, 
       : g.state === "failed" ? <span className={cx(s.chip, s.bad)} title={`${g.failed.join(", ")} didn't generate`}>Failed</span>
       : <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   }
+  // Live / Taken down: the stage bar (grey while on hold or down everywhere).
+  if (it.status === "live" || it.status === "taken_down") return <StageBar item={it} />;
   // Upload (Eryk, 30 Nov): waiting to be uploaded is Ready, the same pill as Generate.
   if (it.status === "upload") return <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   return null;
 }
+
+/** The list's stage bar (mockup stageBar): filled to the stage reached, notched into 1 / 2 / 3 / Floor. */
+function StageBar({ item }: { item: StockItem }) {
+  const held = item.on_hold || item.status === "taken_down";
+  const label = (item.stage ? STAGE_NAME[item.stage] : "New") + (item.on_hold ? " · on hold" : item.status === "taken_down" ? " · taken down" : "");
+  return (
+    <span className={cx(s.sbar, s.grad, held && s.held)} title={label} aria-label={label}>
+      <span className={s.rest} style={{ width: `${100 - stageReached(item.stage) * 25}%` }} />
+      {[25, 50, 75].map((p) => <span key={p} className={s.cut} style={{ left: `calc(${p}% - 1px)` }} />)}
+    </span>
+  );
+}
+
+/** The colour of the stage a due item moves to (its row glows in it). */
+const NEXT_COLOUR: Record<string, string> = { "": "#3987e5", "1": "#9085e9", "2": "#d55181", "3": "#e66767", floor: "#e66767" };
 
 /** The price shown in the list: an order's rough price (its share of the payment + bank fees; estimated until confirmed), or what it cost. */
 function priceOf(it: StockItem, data: StockData): string | null {
@@ -207,8 +224,10 @@ export function StockView() {
           const batch = it.batch_id ? batchById.get(it.batch_id) : undefined;
           const since = differenceInCalendarDays(today, parseISO(it.status_since));
           const price = priceOf(it, data);
+          const due = it.status === "live" && liveInfo(it, data).dueIn <= 0;
+          const upOn = data.up.filter((u) => u.item_id === it.id).length;
           return (
-            <div key={it.id} className={cx(s.r, s.click)} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
+            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
               {/* Generate: a tick to generate several in one go (not while it's generating) */}
               {filter === "Generate" && !q && it.status === "generate" && genState(it, data).state !== "generating" ? (
                 <button className={s.rtick} aria-pressed={picked.has(it.id)} aria-label={`Select ${it.name}`}
@@ -223,7 +242,9 @@ export function StockView() {
               <span className={s.since} title={`${since} days in ${STATUS_LABEL[it.status]}`}>{since}d</span>
               {/* an order's "~£" price is an estimate: grey, like the panel's headline (Eryk, 26 Nov) */}
               <span className={s.pr}>{price == null ? <span className={s.dash}>—</span> : price.startsWith("~") ? <span className={s.est}>{price}</span> : price}</span>
-              <span className={s.plat}><span className={s.dash}>—</span></span>
+              <span className={s.plat}>{it.status === "live" || it.status === "taken_down"
+                ? <span className={s.pcount} title={`Live on ${upOn} of ${data.platforms.length}`}><b>{upOn}</b>/{data.platforms.length} live</span>
+                : <span className={s.dash}>—</span>}</span>
             </div>
           );
         })}
