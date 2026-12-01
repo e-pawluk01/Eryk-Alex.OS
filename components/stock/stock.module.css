@@ -331,3 +331,4 @@
 .rtick .box { width: 18px; height: 18px; border-radius: 6px; }
 .rtick[aria-pressed="true"] .box { background: #fff; border-color: #fff; }
 .rtick[aria-pressed="true"] .box::after { content: ""; width: 9px; height: 4px; border-left: 2.5px solid #000; border-bottom: 2.5px solid #000; transform: rotate(-45deg) translate(1px, -1px); }
+.cbrow { display: flex; gap: 28px; flex-wrap: wrap; }

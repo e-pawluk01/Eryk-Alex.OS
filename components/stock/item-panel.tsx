@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder } from "lucide-react";
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -38,6 +38,17 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const [busy, setBusy] = useState(false);
   const gen = item.status === "generate" ? genState(item, data) : null;
   const listings = data.listings.filter((l) => l.item_id === item.id);
+  // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
+  const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string }>({ pf: new Set(), listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
+  const num = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
+  const upReady = up.pf.size > 0 && (num(up.listed) ?? 0) > 0;
+  const uploaded = async () => {
+    if (!upReady || busy) return;
+    setBusy(true);
+    try { await markUploaded(item, [...up.pf], num(up.listed)!, num(up.est)); onChanged("Uploaded. Clock started"); onClose(); }
+    catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
+    finally { setBusy(false); }
+  };
 
   // To check, one item at a time (mockup ic-dam / ic-kept / ic-ready)
   const check = async (o: Parameters<typeof checkItems>[2] extends Map<string, infer O> ? O : never, msg: string) => {
@@ -125,6 +136,23 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                   {batch.carrier && <div className={s.irow}><Truck className="w-4 h-4" /><span>{batch.carrier}</span></div>}
                 </div>
               )}
+              {item.status === "upload" && (
+                <div className={s.ov} style={{ gap: 14 }}>
+                  <div className={s.lrow}><span className={s.lbl}>Uploaded to</span></div>
+                  <div className={s.cbrow} role="group" aria-label="Uploaded to">
+                    {data.platforms.map((p) => (
+                      <button key={p.id} className={s.tick} aria-pressed={up.pf.has(p.id)}
+                        onClick={() => setUp((u) => { const pf = new Set(u.pf); pf.has(p.id) ? pf.delete(p.id) : pf.add(p.id); return { ...u, pf }; })}>
+                        {p.name}<span className={s.box} />
+                      </button>
+                    ))}
+                  </div>
+                  <div className={s.g2}>
+                    <label className={s.fo}><span>Listed £</span><input className={s.inp} inputMode="decimal" aria-label="Listed price" value={up.listed} onChange={(e) => setUp({ ...up, listed: e.target.value })} /></label>
+                    <label className={s.fo}><span>Est. sale £</span><input className={s.inp} inputMode="decimal" aria-label="Estimated sale" value={up.est} onChange={(e) => setUp({ ...up, est: e.target.value })} /></label>
+                  </div>
+                </div>
+              )}
               {item.status === "prep" ? (
                 <PrepForm item={item} data={data} notes={notes} setNotes={setNotes} saveNotes={saveNotesIfChanged} onChanged={onChanged} />
               ) : (
@@ -190,6 +218,11 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         {gen && gen.state !== "generating" && onGenerate && (
           <div className={s.foot} style={{ justifyContent: "flex-end" }}>
             <button className={s.btn} style={{ flex: "0 1 200px" }} onClick={() => onGenerate(gen.state === "failed")}>{gen.state === "failed" ? "Regenerate" : "Generate"}</button>
+          </div>
+        )}
+        {item.status === "upload" && (
+          <div className={s.foot} style={{ justifyContent: "flex-end" }}>
+            <button className={s.btn} style={{ flex: "0 1 200px" }} disabled={!upReady || busy} onClick={uploaded}>Uploaded</button>
           </div>
         )}
         {item.status === "to_check" && (
