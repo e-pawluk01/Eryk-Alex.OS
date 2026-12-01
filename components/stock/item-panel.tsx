@@ -7,7 +7,8 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder } from "lucide-react";
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded } from "@/lib/stock";
+import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -37,6 +38,10 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const [editing, setEditing] = useState<EditField | null>(null);
   const [busy, setBusy] = useState(false);
   const gen = item.status === "generate" ? genState(item, data) : null;
+  // Live: the "what changed?" pop-up for a stage, and a tapped platform pill.
+  const isLive = item.status === "live" || item.status === "taken_down";
+  const [stagePop, setStagePop] = useState<Stage | null>(null);
+  const [pillPop, setPillPop] = useState<string | null>(null);
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
   const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string }>({ pf: new Set(), listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
@@ -119,7 +124,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         <div className={s.sbody}>
           <div className={s.ptop}><span className={s.pname}>{item.name}<PiecePill item={item} /></span>{headline}</div>
           <div className={s.liverow}>
-            <StatusChip status={item.status} />
+            {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} /> : <StatusChip status={item.status} />}
             {isOrder && batch && <BatchTag batch={batch} data={data} />}
           </div>
           <div className={s.ptabs} role="tablist">
@@ -136,6 +141,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                   {batch.carrier && <div className={s.irow}><Truck className="w-4 h-4" /><span>{batch.carrier}</span></div>}
                 </div>
               )}
+              {isLive && <LiveOverview item={item} data={data} onStage={setStagePop} />}
               {item.status === "upload" && (
                 <div className={s.ov} style={{ gap: 14 }}>
                   <div className={s.lrow}><span className={s.lbl}>Uploaded to</span></div>
@@ -220,6 +226,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
             <button className={s.btn} style={{ flex: "0 1 200px" }} onClick={() => onGenerate(gen.state === "failed")}>{gen.state === "failed" ? "Regenerate" : "Generate"}</button>
           </div>
         )}
+        {item.status === "live" && (
+          <div className={s.foot}><LiveFoot item={item} busy={busy} onStage={setStagePop} onChanged={onChanged} /></div>
+        )}
         {item.status === "upload" && (
           <div className={s.foot} style={{ justifyContent: "flex-end" }}>
             <button className={s.btn} style={{ flex: "0 1 200px" }} disabled={!upReady || busy} onClick={uploaded}>Uploaded</button>
@@ -251,6 +260,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
+      {stagePop && <StageDialog item={item} stage={stagePop} onClose={() => setStagePop(null)} onSaved={(m) => { setStagePop(null); onChanged(m); }} />}
+      {pillPop && <PillDialog item={item} data={data} platformId={pillPop} onClose={() => setPillPop(null)} onSaved={(m) => { setPillPop(null); onChanged(m); }} />}
       {sent && <Confirmation label="Invoice sent" value={gbp(sent.cost)} line={`Emailed to ${sent.to}`} onClose={() => setSent(null)} />}
     </div>,
     document.body,

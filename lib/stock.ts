@@ -1,6 +1,7 @@
 // The new stock tables (supabase/migrations/20261124120000_stock_tables.sql).
 // Runs alongside the Google Sheet: nothing here reads or writes the sheet.
 import { supabase } from "@/lib/supabase";
+import { timings } from "@/lib/listing-ladder";
 
 export type ItemStatus =
   | "paid" | "in_transit" | "to_check" | "prep" | "photos" | "generate"
@@ -86,6 +87,11 @@ export interface StockItem {
   current_price: number | null;
   listed_price: number | null;
   est_sale: number | null;
+  /** Live: the last ladder step done (empty = new), when, on hold, and when it went down everywhere (the clock stops). */
+  stage: "1" | "2" | "3" | "floor" | null;
+  stage_date: string | null;
+  on_hold: boolean;
+  paused_on: string | null;
   needs_steam: boolean; steam_done: boolean;
   needs_repair: boolean; repair_done: boolean;
   needs_measure: boolean; measure_done: boolean;
@@ -178,7 +184,11 @@ export interface StockListing { item_id: string; platform: string; title: string
 /** A selling platform (Vinted, Depop, eBay). */
 export interface StockPlatform { id: string; name: string }
 
+/** Where an item is up right now (one row per platform; a reupload is a new row). */
+export interface StockUp { id: string; item_id: string; platform_id: string; up_on: string }
+
 export interface StockData {
+  up: StockUp[];
   platforms: StockPlatform[];
   listings: StockListing[];
   items: StockItem[];
@@ -186,28 +196,30 @@ export interface StockData {
   categories: StockCategory[];
   payments: StockPayment[];
   sales: StockSale[];
-  settings: { floorMarkup: number; conditions: string[]; walletStart: { yen: number; gbp: number | null }; sources: StockSource[] };
+  settings: { floorMarkup: number; conditions: string[]; walletStart: { yen: number; gbp: number | null }; sources: StockSource[]; startDays: number };
 }
 
 export async function loadStock(): Promise<StockData> {
-  const [items, batches, categories, log, settings, payments, sales, listings, platforms] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at, listed_price, est_sale").order("created_at", { ascending: false }),
+  const [items, batches, categories, log, settings, payments, sales, listings, platforms, up] = await Promise.all([
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
-    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start", "sources"]),
+    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start", "sources", "stage_timings"]),
     supabase.from("stock_payments").select(PAYMENT_COLS).order("created_at"),
     supabase.from("stock_sales").select("item_id, sold_price, fees, shipping").is("returned_on", null),
     supabase.from("stock_listings").select("item_id, title, description, failed, stock_platforms(name)"),
     supabase.from("stock_platforms").select("id, name").eq("active", true).order("created_at"),
+    supabase.from("stock_item_platforms").select("id, item_id, platform_id, up_on").is("down_on", null),
   ]);
-  const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error || platforms.error;
+  const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error || platforms.error || up.error;
   if (err) throw err;
 
   const lastChange = new Map<string, string>();
   for (const l of log.data ?? []) if (!lastChange.has(l.item_id)) lastChange.set(l.item_id, l.created_at);
 
   return {
+    up: (up.data ?? []) as StockUp[],
     platforms: (platforms.data ?? []) as StockPlatform[],
     listings: (listings.data ?? []).map((l: any) => ({ item_id: l.item_id, platform: l.stock_platforms?.name ?? "", title: l.title, description: l.description, failed: l.failed })),
     items: (items.data ?? []).map((it) => ({ ...it, status_since: lastChange.get(it.id) ?? it.created_at }) as StockItem),
@@ -220,6 +232,7 @@ export async function loadStock(): Promise<StockData> {
       conditions: (settings.data?.find((r) => r.key === "conditions")?.value as string[]) ?? ["New with tags", "Like new", "Very good", "Good"],
       walletStart: (settings.data?.find((r) => r.key === "neokyo_wallet_start")?.value as { yen: number; gbp: number | null }) ?? { yen: 0, gbp: null },
       sources: (settings.data?.find((r) => r.key === "sources")?.value as StockSource[]) ?? DEFAULT_SOURCES,
+      startDays: Number((settings.data?.find((r) => r.key === "stage_timings")?.value as any)?.start_days ?? 28),
     },
   };
 }
@@ -710,4 +723,78 @@ export async function markUploaded(it: StockItem, platformIds: string[], listed:
     status: "live", listed_price: listed, current_price: listed, est_sale: estSale, stage: null, stage_date: day,
   }).eq("id", it.id).eq("status", "upload");
   if (error) throw error;
+}
+
+// ---------- live: the stage ladder (mockup Live; rules from lib/listing-ladder.ts) ----------
+
+export type Stage = "1" | "2" | "3" | "floor";
+export const STAGE_NAME: Record<Stage, string> = { "1": "Stage 1", "2": "Stage 2", "3": "Stage 3", floor: "Floor" };
+/** 0 = new, 1–3 = stages, 4 = Floor (how much of the bar is filled). */
+export const stageReached = (st: Stage | null) => (st ? { "1": 1, "2": 2, "3": 3, floor: 4 }[st] : 0);
+const NEXT_STAGE: Record<string, string> = { "": "Stage 1", "1": "Stage 2", "2": "Stage 3", "3": "Check-in", floor: "Floor check" };
+const todayIso = () => new Date().toLocaleDateString("en-CA");
+const dayNo = (iso: string) => Math.floor(Date.parse(`${iso.slice(0, 10)}T00:00:00Z`) / 86_400_000);
+
+/**
+ * Where a Live item is on the ladder: its next step and in how many days (≤ 0 = due), days on this stage, days
+ * paused, and the two price suggestions when Stage 2 or 3 is due (had interest / no interest), never below its floor.
+ */
+export function liveInfo(it: StockItem, data: StockData) {
+  const t = timings(data.settings.startDays);
+  const st = it.stage ?? "";
+  const wait = st === "" ? t.first : st === "3" || it.on_hold ? t.final : st === "floor" ? t.floor : t.gap;
+  const today = dayNo(todayIso());
+  const paused = it.paused_on ? today - dayNo(it.paused_on) : 0;
+  const onStage = today - dayNo(it.stage_date ?? it.created_at) - paused;
+  const dueIn = wait - onStage;
+  const next = it.on_hold ? "Check-in" : NEXT_STAGE[st];
+  const floor = it.floor_price ?? it.est_sale;
+  let sugg: { interest: number; none: number } | null = null;
+  if (dueIn <= 0 && !it.on_hold && (st === "1" || st === "2") && it.listed_price != null && floor != null) {
+    const gap = Math.max(0, it.listed_price - floor), at = (k: number) => Math.max(Math.ceil(floor), Math.floor(it.listed_price! - gap * k));
+    sugg = st === "1" ? { interest: at(1 / 4), none: at(1 / 3) } : { interest: at(1 / 2), none: Math.ceil(floor) };
+  }
+  return { next, dueIn, onStage, paused, sugg };
+}
+
+/** A ladder step (1, 2, 3, Floor) and what changed with it: the new price, a new title, a new cover. */
+export async function setStage(it: StockItem, stage: Stage, price: number | null, title: boolean, cover: boolean) {
+  const { error: e1 } = await supabase.from("stock_stage_changes").insert({
+    item_id: it.id, stage, price_before: it.current_price, price_after: price ?? it.current_price, new_title: title, new_cover: cover,
+  });
+  if (e1) throw e1;
+  const { error } = await supabase.from("stock_items").update({
+    stage, stage_date: todayIso(), on_hold: false, ...(price != null ? { current_price: price } : {}),
+  }).eq("id", it.id);
+  if (error) throw error;
+}
+
+/** Hold: stays where it is; its next step becomes a check-in. */
+export async function setHold(it: StockItem, on: boolean) {
+  const { error } = await supabase.from("stock_items").update({ on_hold: on, ...(on ? { stage_date: todayIso() } : {}) }).eq("id", it.id);
+  if (error) throw error;
+}
+
+/** Take it down from one platform. Down everywhere → Taken down, and its clock stops. */
+export async function takeDown(it: StockItem, platformId: string, data: StockData) {
+  const row = data.up.find((u) => u.item_id === it.id && u.platform_id === platformId);
+  if (!row) return;
+  const { error } = await supabase.from("stock_item_platforms").update({ down_on: todayIso(), down_reason: "taken_down" }).eq("id", row.id);
+  if (error) throw error;
+  if (!data.up.some((u) => u.item_id === it.id && u.id !== row.id)) {
+    const { error: e2 } = await supabase.from("stock_items").update({ status: "taken_down", paused_on: todayIso() }).eq("id", it.id);
+    if (e2) throw e2;
+  }
+}
+
+/** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped. */
+export async function reupload(it: StockItem, platformId: string) {
+  const { error } = await supabase.from("stock_item_platforms").insert({ item_id: it.id, platform_id: platformId, up_on: todayIso() });
+  if (error) throw error;
+  if (it.status === "taken_down") {
+    const pausedDays = it.paused_on ? dayNo(todayIso()) - dayNo(it.paused_on) : 0;
+    const from = it.stage_date ? new Date(Date.parse(`${it.stage_date}T12:00:00Z`) + pausedDays * 86_400_000).toISOString().slice(0, 10) : todayIso();
+    const { error: e2 } = await supabase.from("stock_items").update({ status: "live", paused_on: null, stage_date: from }).eq("id", it.id);
+    if (e2) throw e2;
+  }
 }
