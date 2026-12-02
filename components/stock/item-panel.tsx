@@ -190,6 +190,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
               {group("Item", [
                 row("Name", item.name, "name"), row("Category", category, "category_id"), row("Brand", item.brand, "brand"),
                 ["imported", "wholesale"].includes(item.source) ? null : row("Sourced from", item.bought_on, "bought_on"),
+                // One-off: its price can be added or changed later (Eryk, 2 Dec)
+                item.source === "online" ? row("Item cost", item.item_cost != null ? gbp(item.item_cost) : null, "item_cost") : null,
                 item.size ? row("Size", item.size, "size") : null,
               ])}
               <div>
@@ -411,12 +413,12 @@ function PrepForm({ item, data, notes, setNotes, saveNotes, onChanged }: {
   );
 }
 
-type EditField = "name" | "category_id" | "brand" | "bought_on" | "size" | "paid" | "non_gbp_fee" | "purchase_fee";
+type EditField = "name" | "category_id" | "brand" | "bought_on" | "size" | "paid" | "non_gbp_fee" | "purchase_fee" | "item_cost";
 const EDIT_LABEL: Record<EditField, string> = {
   name: "Name", category_id: "Category", brand: "Brand", bought_on: "Bought on", size: "Size",
-  paid: "Paid", non_gbp_fee: "Non-GBP fee", purchase_fee: "Purchase fee",
+  paid: "Paid", non_gbp_fee: "Non-GBP fee", purchase_fee: "Purchase fee", item_cost: "Item cost",
 };
-const MONEY: EditField[] = ["paid", "non_gbp_fee", "purchase_fee"];
+const MONEY: EditField[] = ["paid", "non_gbp_fee", "purchase_fee", "item_cost"];
 
 /** Change one detail (mockup v124): the item, one field filled with its current value, Save. */
 function EditDialog({ item, data, field, onClose, onSaved }: {
