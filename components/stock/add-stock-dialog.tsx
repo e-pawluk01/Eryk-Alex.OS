@@ -43,6 +43,8 @@ export function AddStockDialog({ data, onClose, onAdded }: {
   const catOpen = openDd !== null, setCatOpen = (v: boolean) => { if (!v) setOpenDd(null); };
   // The source picked on Imported and on Wholesale (the first one until another is tapped).
   const [picked, setPicked] = useState<{ imported?: string; wholesale?: string }>({});
+  // Imported: usually the site price includes shipping to the warehouse; untick when it doesn't (Alex, 3 Dec).
+  const [whIncluded, setWhIncluded] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // After Add: just a confirmation, no code (Eryk, 27 Nov), and the batch it went into (imported only).
@@ -118,7 +120,7 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       let batch: StockBatch | null = null;
       const order = { name: f.name, brand: f.brand, category_id: f.category_id, pieces, bought_on: f.bought_on, link: f.link };
       if (src === "imported" && source) {
-        const r = await addOrder({ ...order, site_yen: Math.round(yen!) }, payment?.source === source.name ? payment.id : null, source);
+        const r = await addOrder({ ...order, site_yen: Math.round(yen!), whIncluded }, payment?.source === source.name ? payment.id : null, source);
         setPayment(another ? { id: r.paymentId, source: source.name } : null);
         batch = r.batch;
       } else if (src === "wholesale" && source) {
@@ -127,7 +129,7 @@ export function AddStockDialog({ data, onClose, onAdded }: {
         await addItem({ source: src, name: f.name, brand: f.brand, category_id: f.category_id, bought_on: f.bought_on, item_cost: money(f.item_cost), needs: f.needs });
       }
       onAdded(another);
-      if (another) { setF(EMPTY); scrollRef.current?.scrollTo({ top: 0 }); }
+      if (another) { setF(EMPTY); setWhIncluded(true); scrollRef.current?.scrollTo({ top: 0 }); }
       else setAdded({ batch });
     } catch (e: any) {
       setError(e?.message || "Couldn't add it.");
@@ -219,6 +221,10 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       {/* The site price in the source's currency and how many pieces (a bundle). The bank's lines go on the payment (Eryk, 27 Nov). */}
       <div className={s.g2}>{field(`Site price ${sourceFor("imported")?.currency ?? "¥"}`, "site_yen", live, "numeric")}{field("Pieces", "pieces", live, "numeric")}</div>
       <div className={s.g2}>{mktSel(sourceFor("imported"), live)}{field("Link", "link", live)}</div>
+      <button type="button" className={s.tick} style={{ alignSelf: "flex-start", fontSize: 13, fontWeight: 400, letterSpacing: 0, textTransform: "none" }}
+        tabIndex={live ? undefined : -1} aria-pressed={live ? whIncluded : true} onClick={live ? () => setWhIncluded(!whIncluded) : undefined}>
+        Shipping to the warehouse included<span className={s.box} />
+      </button>
     </>
   ) : which === "wholesale" ? (
     <>

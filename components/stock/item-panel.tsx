@@ -8,7 +8,7 @@ import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, C
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -42,6 +42,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const isLive = item.status === "live" || item.status === "taken_down";
   const [stagePop, setStagePop] = useState<Stage | null>(null);
   const [pillPop, setPillPop] = useState<string | null>(null);
+  const [shipPop, setShipPop] = useState(false);
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
   const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string }>({ pf: new Set(), listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
@@ -115,6 +116,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           <div className={s.idrow}>
             <span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span>
             {/* Generate: Generating… / Failed in the header (Eryk, 30 Nov) */}
+            {/* Warehouse shipping still to type (Alex, 3 Dec): the pill opens the bill */}
+            {item.wh_ship_due && item.status === "paid" && <button className={cx(s.chip, s.warn)} style={{ marginLeft: 10, border: 0, cursor: "pointer" }} onClick={() => setShipPop(true)}>Shipping due</button>}
             {gen?.state === "generating" && <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 10 } as React.CSSProperties} role="status">Generating…</span>}
             {gen?.state === "failed" && <span className={cx(s.chip, s.bad)} style={{ marginLeft: 10 }} title={`${gen.failed.join(", ")} didn't generate`}>Failed</span>}
             <span style={{ flex: 1 }} />
@@ -185,6 +188,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                 row("Paid", item.paid != null ? gbp(item.paid) : null, isOrder && "paid"),
                 row("Non-GBP fee", item.non_gbp_fee != null ? gbp(item.non_gbp_fee) : null, isOrder && "non_gbp_fee"),
                 row("Purchase fee", item.purchase_fee != null ? gbp(item.purchase_fee) : null, isOrder && "purchase_fee"),
+                (() => { const w = shipShare(item, data); return w.gbp ? row("Warehouse shipping", (w.est ? "~" : "") + gbp(w.gbp)) : null; })(),
               ])}
               {group("Dates", [row("Added", item.date_added ? dateLabel(item.date_added) : null)])}
               {group("Item", [
@@ -262,6 +266,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
+      {shipPop && <ShippingDialog item={item} onClose={() => setShipPop(false)} onSaved={(m) => { setShipPop(false); onChanged(m); }} />}
       {stagePop && <StageDialog item={item} stage={stagePop} onClose={() => setStagePop(null)} onSaved={(m) => { setStagePop(null); onChanged(m); }} />}
       {pillPop && <PillDialog item={item} data={data} platformId={pillPop} onClose={() => setPillPop(null)} onSaved={(m) => { setPillPop(null); onChanged(m); }} />}
       {sent && <Confirmation label="Invoice sent" value={gbp(sent.cost)} line={`Emailed to ${sent.to}`} onClose={() => setSent(null)} />}
@@ -546,5 +551,33 @@ function Location({ item, onChanged }: { item: StockItem; onChanged: (msg?: stri
         </span>
       </div>
     </div>
+  );
+}
+
+/** Warehouse shipping (Alex, 3 Dec): the bill for this item, or its whole bundle (split between the pieces). */
+function ShippingDialog({ item, onClose, onSaved }: { item: StockItem; onClose: () => void; onSaved: (msg: string) => void }) {
+  const [v, setV] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const yen = Math.round(parseFloat(v.replace(/[¥,\s]/g, "")));
+  const save = async () => {
+    if (!(yen > 0) || saving) return;
+    setSaving(true); setError(null);
+    try { await addShipping(item, yen); onSaved("Shipping added. Confirm it when the bank shows it"); }
+    catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
+  };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Warehouse shipping">
+        <ModalHead title="Warehouse shipping" onClose={onClose} />
+        <div className={s.mitem}><span className={s.mname}>{item.name}</span></div>
+        {item.pieces > 1 && <span className={s.sub}>Bundle · split between its {item.pieces} pieces</span>}
+        <label className={s.fi}><span>Shipping ¥</span><input className={s.inp} inputMode="numeric" aria-label="Shipping in yen" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></label>
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={!(yen > 0) || saving} onClick={save}>Save</button>
+      </div>
+    </div>,
+    document.body,
   );
 }

@@ -359,3 +359,4 @@
 .money .inp { padding: 7px 9px; }
 .pcount { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pcount b { color: var(--fg); font-weight: 500; }
+.chip.warn { --c: #e8c547; } /* needs attention, e.g. Shipping due */
