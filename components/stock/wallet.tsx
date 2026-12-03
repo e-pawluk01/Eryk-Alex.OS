@@ -4,7 +4,7 @@
 // and Top up — Neokyo can't take part wallet, part card on one bill, so a short wallet is topped up first.
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Wallet } from "lucide-react";
+import { Wallet, CreditCard } from "lucide-react";
 import { StockData, walletState, walletLog, topUpWallet, gbp } from "@/lib/stock";
 import { ModalHead, cx, dateLabel } from "./ui";
 import s from "./stock.module.css";
@@ -71,4 +71,37 @@ export function WalletDialog({ data, onClose, onSaved }: { data: StockData; onCl
     </div>,
     document.body,
   );
+}
+
+/**
+ * Paid by (Eryk, 3 Dec; mockup v46–47): the card or the Neokyo wallet, icons only like Needs. Hover names it (and the
+ * wallet's balance). A wallet bill can't be part card, so a short wallet is topped up first.
+ */
+export function PaidByPick({ value, onChange, data, live = true }: { value: "card" | "wallet"; onChange: (v: "card" | "wallet") => void; data: StockData; live?: boolean }) {
+  const w = walletState(data);
+  const opts = [
+    { k: "card" as const, label: "Card", title: "Card", Icon: CreditCard },
+    { k: "wallet" as const, label: "Wallet", title: `Neokyo wallet · ¥${Math.round(w.yen).toLocaleString("en-GB")}`, Icon: Wallet },
+  ];
+  return (
+    <div className={s.fo}>
+      <span>Paid by</span>
+      <div className={s.jobs} role="radiogroup" aria-label="Paid by">
+        {opts.map(({ k, label, title, Icon }) => (
+          <button key={k} type="button" className={s.tick} role="radio" tabIndex={live ? undefined : -1}
+            aria-checked={value === k} aria-pressed={value === k} aria-label={label} title={title}
+            onClick={live ? () => onChange(k) : undefined}>
+            <Icon className="w-[18px] h-[18px]" strokeWidth={2} /><span className={s.box} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The wallet as a way to pay: its £ per ¥, or a message when it can't cover the bill. */
+export function walletPay(data: StockData, yen: number): { rate: number } | { short: string } {
+  const w = walletState(data);
+  if (yen > w.yen) return { short: `Wallet is short: ¥${Math.round(w.yen).toLocaleString("en-GB")}. Top it up first` };
+  return { rate: w.yen > 0 ? w.gbp / w.yen : 0 };
 }
