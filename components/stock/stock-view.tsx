@@ -224,10 +224,11 @@ export function StockView() {
           const batch = it.batch_id ? batchById.get(it.batch_id) : undefined;
           const since = differenceInCalendarDays(today, parseISO(it.status_since));
           const price = priceOf(it, data);
-          const due = it.status === "live" && liveInfo(it, data).dueIn <= 0;
+          // Needs attention: a ladder step due (the next stage's colour) or a warehouse shipping bill to type (gold).
+          const due = (it.status === "live" && liveInfo(it, data).dueIn <= 0) || it.wh_ship_due;
           const upOn = data.up.filter((u) => u.item_id === it.id).length;
           return (
-            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
+            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": it.wh_ship_due ? "#e8c547" : NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} title={it.wh_ship_due ? "Shipping to the warehouse due" : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
               {/* Generate: a tick to generate several in one go (not while it's generating) */}
               {filter === "Generate" && !q && it.status === "generate" && genState(it, data).state !== "generating" ? (
                 <button className={s.rtick} aria-pressed={picked.has(it.id)} aria-label={`Select ${it.name}`}

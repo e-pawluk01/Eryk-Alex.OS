@@ -135,7 +135,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
                     <span className={s.mono}>{dateLabel(p.paid_on)}</span>
                     <span className={s.bn}>
                       <span className={s.payic} title={p.kind === "wallet" ? "Paid from the Neokyo wallet" : "Paid by card"}>{p.kind === "wallet" ? <Wallet className="w-[14px] h-[14px]" /> : <CreditCard className="w-[14px] h-[14px]" />}</span>
-                      {x.orders} order{x.orders === 1 ? "" : "s"} <span className={x.waiting ? s.est : undefined} style={{ marginLeft: 6 }}>{x.waiting ? "~" : ""}{gbp(x.total)}</span>
+                      {p.ship_order ? `${x.items[0]?.name ?? "Order"} · shipping` : `${x.orders} order${x.orders === 1 ? "" : "s"}`} <span className={x.waiting ? s.est : undefined} style={{ marginLeft: 6 }}>{x.waiting ? "~" : ""}{gbp(x.total)}</span>
                     </span>
                     {x.waiting ? <button className={cx(s.btn, s.btnrow)} onClick={() => setConfirming(p)}>Confirm</button> : <span className={cx(s.chip, s.ok)}>Confirmed</span>}
                   </div>
@@ -149,6 +149,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
             {/* The bank's lines, never merged (Eryk, 25 Nov). */}
             {row("Non-GBP fees", E(t.nonGbpFees))}
             {row("Purchase fees", E(t.purchaseFees))}
+            {t.whShip > 0 && row("Warehouse shipping", E(t.whShip))}
             {t.lostToRefunds > 0 && row("Lost to refunds", E(t.lostToRefunds))}
             {shipped && row("Shipping", gbp(batch.shipping_paid ?? 0))}
             {shipped && row("Shipping non-GBP fee", gbp(batch.shipping_non_gbp_fee ?? 0))}
