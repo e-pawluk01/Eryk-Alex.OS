@@ -360,3 +360,14 @@
 .pcount { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pcount b { color: var(--fg); font-weight: 500; }
 .chip.warn { --c: #e8c547; } /* needs attention, e.g. Shipping due */
+
+/* Neokyo wallet view (Eryk, 3 Dec; mockup v44): a wallet card, then its history */
+.wcard { position: relative; overflow: hidden; border-radius: 14px; padding: 18px 18px 16px; background: linear-gradient(135deg, #1b1a14 0%, #0f0f10 55%, #16130b 100%); border: 1px solid #3a3424; display: flex; flex-direction: column; gap: 4px; }
+.wcard::after { content: ""; position: absolute; right: -40px; top: -40px; width: 150px; height: 150px; border-radius: 50%; background: radial-gradient(circle, rgba(232,197,71,.16), transparent 70%); pointer-events: none; }
+.wcard .wl { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); letter-spacing: .02em; }
+.wcard .wl svg { color: #e8c547; }
+.wcard .wb { font-size: 30px; font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; margin-top: 8px; }
+.wcard .ww { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wlog { max-height: 220px; overflow: auto; }
+.wlog .amt { font-variant-numeric: tabular-nums; text-align: right; }
+.wlog .amt.in { color: #4ade80; }
