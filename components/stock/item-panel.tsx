@@ -189,7 +189,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
               {group("Dates", [row("Added", item.date_added ? dateLabel(item.date_added) : null)])}
               {group("Item", [
                 row("Name", item.name, "name"), row("Category", category, "category_id"), row("Brand", item.brand, "brand"),
-                ["imported", "wholesale"].includes(item.source) ? null : row("Sourced from", item.bought_on, "bought_on"),
+                ["imported", "wholesale"].includes(item.source) ? null
+                  : item.source === "donated" ? row("Sourced from", item.bought_on || "Donated", "bought_on") // says Donated, not — (Eryk, 3 Dec)
+                  : row("Sourced from", item.bought_on, "bought_on"),
                 item.size ? row("Size", item.size, "size") : null,
               ])}
               <div>
