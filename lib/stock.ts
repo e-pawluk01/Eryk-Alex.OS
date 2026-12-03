@@ -501,12 +501,35 @@ export function walletState(data: StockData) {
   let yen = start.yen, gbpv = start.gbp ?? start.yen / YEN_PER_GBP, est = start.gbp == null && start.yen > 0;
   for (const p of data.payments) {
     if (p.kind === "topup") { yen += p.yen ?? 0; gbpv += (p.paid ?? 0) + (p.non_gbp_fee ?? 0) + (p.purchase_fee ?? 0); }
-    if (p.kind === "wallet") { const its = data.items.filter((i) => i.payment_id === p.id); yen -= its.reduce((a, i) => a + pieceYen(i, data), 0); gbpv -= p.wallet_gbp ?? 0; }
+    if (p.kind === "wallet") { const its = data.items.filter((i) => i.payment_id === p.id); yen -= p.yen ?? its.reduce((a, i) => a + pieceYen(i, data), 0); gbpv -= p.wallet_gbp ?? 0; }
   }
   for (const i of data.items.filter((x) => x.status === "refunded" && (itemSource(x, data)?.name ?? "Neokyo") === "Neokyo")) {
     const x = itemShare(i, data); yen += pieceYen(i, data); gbpv += x.paid; if (x.est) est = true;
   }
   return { yen, gbp: gbpv, est };
+}
+
+/** The wallet's history (mockup v44): top-ups and refunds in, bills paid from it out. Newest first. */
+export function walletLog(data: StockData): { date: string; what: string; yen: number }[] {
+  const log: { date: string; what: string; yen: number }[] = [];
+  for (const p of data.payments) {
+    if (p.kind === "topup") log.push({ date: p.paid_on, what: "Top up", yen: p.yen ?? 0 });
+    if (p.kind === "wallet") {
+      const its = data.items.filter((i) => i.payment_id === p.id), b = data.batches.find((x) => x.id === p.batch_id);
+      const orders = new Set(its.map((i) => i.order_ref ?? i.id)).size;
+      log.push({ date: p.paid_on, what: p.ship_order ? `${data.items.find((i) => (i.order_ref ?? i.id) === p.ship_order)?.name ?? "Order"} · shipping`
+        : `${b ? `Batch ${b.number} · ` : ""}${orders} order${orders === 1 ? "" : "s"}`, yen: -(p.yen ?? its.reduce((a, i) => a + pieceYen(i, data), 0)) });
+    }
+  }
+  const refunds = new Map<string, { date: string; what: string; yen: number }>();
+  for (const i of data.items.filter((x) => x.status === "refunded" && (itemSource(x, data)?.name ?? "Neokyo") === "Neokyo")) {
+    const k = i.order_ref ?? i.id, r = refunds.get(k) ?? { date: i.exit_date ?? "", what: `Refund · ${i.name}`, yen: 0 };
+    r.yen += pieceYen(i, data); refunds.set(k, r);
+  }
+  log.push(...refunds.values());
+  const st = data.settings.walletStart;
+  if (st.yen > 0) log.push({ date: "", what: "Before the app", yen: st.yen });
+  return log.sort((x, y) => (y.date || "").localeCompare(x.date || ""));
 }
 
 /**
