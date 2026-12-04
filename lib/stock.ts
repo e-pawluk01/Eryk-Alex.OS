@@ -326,12 +326,10 @@ export function batchTotals(b: StockBatch, data: StockData) {
   const share = (i: StockItem) => itemShare(i, data);
   const sum = (f: (x: ReturnType<typeof itemShare>) => number) => its.reduce((a, i) => a + f(share(i)), 0);
   const prices = sum((x) => x.paid), nonGbpFees = sum((x) => x.nonGbp), purchaseFees = sum((x) => x.purchase);
-  const refunded = all.filter((i) => i.status === "refunded");
-  const lostToRefunds = refunded.reduce((a, i) => { const x = share(i); return a + x.nonGbp + x.purchase; }, 0);
   const shipping = (b.shipping_paid ?? 0) + (b.shipping_non_gbp_fee ?? 0) + (b.shipping_purchase_fee ?? 0);
   const ws = its.map((i) => shipShare(i, data)), whShip = ws.reduce((a, x) => a + x.gbp, 0);
   const est = all.some((i) => share(i).est) || ws.some((x) => x.est);
-  return { count: its.length, prices, nonGbpFees, purchaseFees, lostToRefunds, whShip, est, total: prices + nonGbpFees + purchaseFees + whShip + shipping };
+  return { count: its.length, prices, nonGbpFees, purchaseFees, whShip, est, total: prices + nonGbpFees + purchaseFees + whShip + shipping };
 }
 
 // ---------- payments, bundles, refunds and the wallet (Eryk, 27–29 Nov) ----------
@@ -522,7 +520,8 @@ export function walletState(data: StockData) {
     if (p.kind === "wallet") { const its = data.items.filter((i) => i.payment_id === p.id); yen -= p.yen ?? its.reduce((a, i) => a + pieceYen(i, data), 0); gbpv -= p.wallet_gbp ?? 0; }
   }
   for (const i of data.items.filter((x) => x.status === "refunded" && (itemSource(x, data)?.name ?? "Neokyo") === "Neokyo")) {
-    const x = itemShare(i, data); yen += pieceYen(i, data); gbpv += x.paid; if (x.est) est = true;
+    // Alex, 4 Dec: nothing is lost. The order's whole cost, bank fees included, moves into the wallet and on to what it pays for next.
+    const x = itemShare(i, data); yen += pieceYen(i, data); gbpv += x.paid + x.nonGbp + x.purchase; if (x.est) est = true;
   }
   return { yen, gbp: gbpv, est };
 }
