@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
-  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf } from "@/lib/stock";
+  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees } from "@/lib/stock";
 import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
@@ -91,12 +91,14 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
   const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState<StockPayment | null>(null);
   const [refunding, setRefunding] = useState(false);
+  const [ckOpen, setCkOpen] = useState(false);
+  const fleek = batch.status === "pending" && sourceOf(batch, data)?.kind === "wholesale";
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding) { if (menu) setMenu(false); else onClose(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding && !ckOpen) { if (menu) setMenu(false); else onClose(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, menu, confirming, refunding]);
+  }, [onClose, menu, confirming, refunding, ckOpen]);
 
   return createPortal(
     <div className={s.root}>
@@ -106,6 +108,12 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
           <div className={s.idrow}>
             <span className={s.mono}>{batch.proxy}</span><span style={{ flex: 1 }} />
             {/* rare actions live in the ⋯ menu, never as big buttons (Eryk, 23 Nov) */}
+            {fleek && (
+              <span className={s.owrap}>
+                <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
+                {menu && <span className={s.omenu} role="menu"><button role="menuitem" onClick={() => { setMenu(false); setCkOpen(true); }}>Checkout fees</button></span>}
+              </span>
+            )}
             {batch.status === "collecting" && openOrders.length > 0 && (
               <span className={s.owrap}>
                 <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
@@ -148,7 +156,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
             {row("Items", E(t.prices))}
             {/* The bank's lines, never merged (Eryk, 25 Nov). */}
             {row("Non-GBP fees", E(t.nonGbpFees))}
-            {row("Purchase fees", E(t.purchaseFees))}
+            {row(sourceOf(batch, data)?.kind === "wholesale" ? "Checkout fees" : "Purchase fees", E(t.purchaseFees))}
             {t.whShip > 0 && row("Warehouse shipping", E(t.whShip))}
             {shipped && row("Shipping", gbp(batch.shipping_paid ?? 0))}
             {shipped && row("Shipping non-GBP fee", gbp(batch.shipping_non_gbp_fee ?? 0))}
@@ -179,6 +187,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
         )}
       </aside>
       {confirming && <ConfirmPaymentDialog payment={confirming} data={data} onClose={() => setConfirming(null)} onSaved={(msg) => { setConfirming(null); onChanged(msg); }} />}
+      {ckOpen && <CheckoutFeesDialog batch={batch} data={data} onClose={() => setCkOpen(false)} onSaved={(msg) => { setCkOpen(false); onChanged(msg); }} />}
       {refunding && <OrderRefundedDialog batch={batch} data={data} onClose={() => setRefunding(false)} onSaved={(msg) => { setRefunding(false); onChanged(msg); }} />}
     </div>,
     document.body,
@@ -212,6 +221,48 @@ function ConfirmPaymentDialog({ payment, data, onClose, onSaved }: { payment: St
         {error && <div className={s.err}>{error}</div>}
         {/* Save waits until all three lines are filled in, so no message ever pushes the pop-up taller */}
         <button className={s.btnw} disabled={saving || [f.paid, f.non_gbp_fee, f.purchase_fee].some((v) => money(v) == null)} onClick={save}>Save</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Checkout fees (mockup v53): tick the Fleek bundles bought in one checkout, type the fees; split by price in whole pennies. */
+function CheckoutFeesDialog({ batch, data, onClose, onSaved }: { batch: StockBatch; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
+  const bundles = data.batches.filter((b) => b.status === "pending" && sourceOf(b, data)?.kind === "wholesale" && data.items.some((i) => i.batch_id === b.id));
+  const [sel, setSel] = useState<Set<string>>(new Set([batch.id]));
+  const [fee, setFee] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+  const save = async () => {
+    const v = money(fee);
+    if (v == null || !sel.size || saving) return;
+    setSaving(true); setError(null);
+    try { await applyCheckoutFees(bundles.filter((b) => sel.has(b.id)).map((b) => b.id), v); onSaved("Checkout fees saved"); }
+    catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
+  };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Checkout fees">
+        <ModalHead title="Checkout fees" onClose={onClose} />
+        <div className={cx(s.picks, s.ords)} role="group" aria-label="Bundles in this checkout">
+          {bundles.map((b) => {
+            const its = data.items.filter((i) => i.batch_id === b.id), f = its[0];
+            return (
+              <button key={b.id} type="button" className={s.tick} aria-pressed={sel.has(b.id)}
+                onClick={() => setSel((x) => { const n = new Set(x); n.has(b.id) ? n.delete(b.id) : n.add(b.id); return n; })}>
+                <span className={s.mono}>{f?.code.replace(/-\d+$/, "")}</span>
+                <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}><span className={s.bn}>{f?.name}</span></span>
+                <span style={{ display: "flex", alignItems: "center", gap: 12 }}><span style={{ fontVariantNumeric: "tabular-nums" }}>{gbp(its.reduce((a, i) => a + (i.paid ?? 0), 0))}</span><span className={s.box} /></span>
+              </button>
+            );
+          })}
+        </div>
+        <label className={s.fi}><span>Fees £</span><input className={s.inp} inputMode="decimal" aria-label="Checkout fees" value={fee} onChange={(e) => setFee(e.target.value)} /></label>
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={saving || money(fee) == null || !sel.size} onClick={save}>Save</button>
       </div>
     </div>,
     document.body,
