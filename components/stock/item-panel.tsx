@@ -4,7 +4,8 @@
 // Prep (job ticks + measuring form) and Photos. Tabs: Overview, Photos, Details (+ history).
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder } from "lucide-react";
+import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal } from "lucide-react";
+import { OrderRefundedDialog } from "./batches";
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
@@ -44,6 +45,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const [stagePop, setStagePop] = useState<Stage | null>(null);
   const [pillPop, setPillPop] = useState<string | null>(null);
   const [shipPop, setShipPop] = useState(false);
+  // ⋯ → Order refunded (mockup v49–51): this item's order, a bundle all at once
+  const [menu, setMenu] = useState(false);
+  const [refunding, setRefunding] = useState(false);
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
   const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string }>({ pf: new Set(), listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
@@ -122,6 +126,12 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
             {gen?.state === "generating" && <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 10 } as React.CSSProperties} role="status">Generating…</span>}
             {gen?.state === "failed" && <span className={cx(s.chip, s.bad)} style={{ marginLeft: 10 }} title={`${gen.failed.join(", ")} didn't generate`}>Failed</span>}
             <span style={{ flex: 1 }} />
+            {item.status === "paid" && item.order_ref && (
+              <span className={s.owrap}>
+                <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
+                {menu && <span className={s.omenu} role="menu" style={{ left: "auto", right: 0 }}><button role="menuitem" onClick={() => { setMenu(false); setRefunding(true); }}>Order refunded</button></span>}
+              </span>
+            )}
             <button className={s.x} onClick={onClose} aria-label="Close"><X className="w-5 h-5" /></button>
           </div>
         </div>
@@ -267,6 +277,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
+      {refunding && item.order_ref && <OrderRefundedDialog order={item.order_ref} data={data} onClose={() => setRefunding(false)} onSaved={(m) => { setRefunding(false); onChanged(m); }} />}
       {shipPop && <ShippingDialog item={item} data={data} onClose={() => setShipPop(false)} onSaved={(m) => { setShipPop(false); onChanged(m); }} />}
       {stagePop && <StageDialog item={item} stage={stagePop} onClose={() => setStagePop(null)} onSaved={(m) => { setStagePop(null); onChanged(m); }} />}
       {pillPop && <PillDialog item={item} data={data} platformId={pillPop} onClose={() => setPillPop(null)} onSaved={(m) => { setPillPop(null); onChanged(m); }} />}

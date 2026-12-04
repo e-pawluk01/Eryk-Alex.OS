@@ -150,7 +150,6 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
             {row("Non-GBP fees", E(t.nonGbpFees))}
             {row("Purchase fees", E(t.purchaseFees))}
             {t.whShip > 0 && row("Warehouse shipping", E(t.whShip))}
-            {t.lostToRefunds > 0 && row("Lost to refunds", E(t.lostToRefunds))}
             {shipped && row("Shipping", gbp(batch.shipping_paid ?? 0))}
             {shipped && row("Shipping non-GBP fee", gbp(batch.shipping_non_gbp_fee ?? 0))}
             {shipped && row("Shipping purchase fee", gbp(batch.shipping_purchase_fee ?? 0))}
@@ -219,37 +218,48 @@ function ConfirmPaymentDialog({ payment, data, onClose, onSaved }: { payment: St
   );
 }
 
-/** Batch ⋯ → Order refunded: pick the order (a bundle counts once); its yen goes back to the wallet, its bank fees are the loss. */
-function OrderRefundedDialog({ batch, data, onClose, onSaved }: { batch: StockBatch; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
-  const orders = [...new Map(data.items.filter((i) => i.batch_id === batch.id && i.status === "paid" && i.order_ref).map((i) => [i.order_ref!, i])).values()];
+/**
+ * Order refunded (mockup v48–51): from the batch ⋯ (pick the order; a bundle counts once) or from the item ⋯ (that
+ * order only). Its yen goes back to the wallet with everything it cost, fees included (Alex, 4 Dec): nothing is lost.
+ */
+export function OrderRefundedDialog({ batch, order, data, onClose, onSaved }: { batch?: StockBatch; order?: string; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
+  const orders = [...new Map(data.items.filter((i) => (order ? i.order_ref === order : i.batch_id === batch?.id) && i.status === "paid" && i.order_ref).map((i) => [i.order_ref!, i])).values()];
   const [sel, setSel] = useState(orders[0]?.order_ref ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEscape(onClose);
   const pcs = data.items.filter((i) => i.order_ref === sel);
-  const shares = pcs.map((i) => itemShare(i, data));
-  const lost = shares.reduce((a, x) => a + x.nonGbp + x.purchase, 0), est = shares.some((x) => x.est);
   const save = async () => {
     if (!sel || saving) return;
     setSaving(true); setError(null);
     try { await refundOrder(sel); onSaved("Refunded · back to the wallet"); }
     catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
   };
+  const label = (o: StockItem) => (
+    <>
+      <span className={s.mono}>{o.code}</span>
+      <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+        <span className={s.bn}>{o.name}</span>
+        {o.pieces > 1 && <span className={cx(s.chip, s.ppill)} style={{ "--c": "#8a8f98", flex: "none", marginLeft: 0 } as React.CSSProperties}>{o.pieces} pieces</span>}
+      </span>
+    </>
+  );
   return createPortal(
     <div className={s.root}>
       <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
       <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Order refunded">
         <ModalHead title="Order refunded" onClose={onClose} />
-        <div className={s.picks} role="radiogroup" aria-label="Order">
-          {orders.map((o) => (
-            <button key={o.order_ref} type="button" className={s.tick} role="radio" aria-checked={o.order_ref === sel} aria-pressed={o.order_ref === sel} onClick={() => setSel(o.order_ref!)}>
-              <span className={s.bn}>{o.name}{o.pieces > 1 ? ` · ${o.pieces} pieces` : ""}</span><span className={s.box} />
-            </button>
-          ))}
+        <div className={cx(s.picks, s.ords)} role={order ? undefined : "radiogroup"} aria-label="Order">
+          {order
+            ? orders.map((o) => <div key={o.order_ref} className={s.tick} style={{ cursor: "default" }}>{label(o)}<span /></div>)
+            : orders.map((o) => (
+              <button key={o.order_ref} type="button" className={s.tick} role="radio" aria-checked={o.order_ref === sel} aria-pressed={o.order_ref === sel} onClick={() => setSel(o.order_ref!)}>
+                {label(o)}<span className={s.box} />
+              </button>
+            ))}
         </div>
         <div>
           <div className={s.kvr}><span>Back to the wallet</span><span>¥{Math.round(pcs.reduce((a, i) => a + pieceYen(i, data), 0)).toLocaleString("en-GB")}</span></div>
-          <div className={s.kvr}><span>Lost</span><span>{est ? <span className={s.est}>~{gbp(lost)}</span> : gbp(lost)}</span></div>
         </div>
         {error && <div className={s.err}>{error}</div>}
         <button className={s.btnw} disabled={saving || !sel} onClick={save}>Mark refunded</button>

@@ -371,3 +371,8 @@
 .wlog { max-height: 220px; overflow: auto; }
 .wlog .amt { font-variant-numeric: tabular-nums; text-align: right; }
 .wlog .amt.in { color: #4ade80; }
+
+/* Order refunded rows (mockup v50): code, name (cut off), pieces pill, then an even tick */
+.ords .tick { display: grid; grid-template-columns: 56px minmax(0,1fr) auto; gap: 12px; text-align: left; }
+.ords .box { flex: none; }
+.ords .bn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

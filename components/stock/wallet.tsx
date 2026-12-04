@@ -41,7 +41,6 @@ export function WalletDialog({ data, onClose, onSaved }: { data: StockData; onCl
         <div className={s.wcard}>
           <span className={s.wl}><Wallet className="w-[14px] h-[14px]" />Balance</span>
           <span className={s.wb}>¥{Math.round(w.yen).toLocaleString("en-GB")}</span>
-          <span className={s.ww}>{w.yen > 0 ? <>Worth {w.est ? "~" : ""}{gbp(w.gbp)} · {w.est ? "~" : ""}{gbp(w.gbp / w.yen * 1000)} per ¥1,000</> : "Empty"}</span>
         </div>
         {log.length > 0 && (
           <div className={s.wlog}>
