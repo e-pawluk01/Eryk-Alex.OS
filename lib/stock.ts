@@ -458,18 +458,44 @@ export async function addOrder(o: NewOrder, paymentId: string | null, src: Stock
 export async function addWholesale(o: Omit<NewOrder, "site_yen"> & { price: number }, src: StockSource): Promise<{ codes: string[]; batch: StockBatch }> {
   const batch = await newBatch(src.name, "pending");
   const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
-  const order_ref = crypto.randomUUID(), codes: string[] = [], each = Math.round(o.price / o.pieces * 100) / 100;
+  const order_ref = crypto.randomUUID(), codes: string[] = [], each = pennies(o.price, Array(o.pieces).fill(1));
   for (let k = 1; k <= o.pieces; k++) {
     const { data: code, error: codeErr } = await supabase.rpc("stock_next_code", { prefix: codePrefix(batch, src) });
     if (codeErr || !code) throw codeErr ?? new Error("Couldn't get the next code.");
     const { error } = await supabase.from("stock_items").insert({
       code, source: "wholesale", status: "paid", batch_id: batch.id, name: o.name.trim(), brand: blank(o.brand), category_id: o.category_id,
-      bought_on: blank(o.bought_on), link: blank(o.link), paid: each, non_gbp_fee: 0, purchase_fee: 0, order_ref, pieces: o.pieces, piece: k,
+      bought_on: blank(o.bought_on), link: blank(o.link), paid: each[k - 1], non_gbp_fee: 0, purchase_fee: 0, order_ref, pieces: o.pieces, piece: k,
     });
     if (error) throw error;
     codes.push(code as string);
   }
   return { codes, batch };
+}
+
+/** Split a £ total by weights in whole pennies (largest remainder), so the parts add up to the total exactly. */
+export function pennies(total: number, weights: number[]): number[] {
+  const ws = weights.some((w) => w > 0) ? weights : weights.map(() => 1);
+  const p = Math.round(total * 100), W = ws.reduce((a, w) => a + w, 0);
+  const raw = ws.map((w) => w * p / W);
+  const out = raw.map(Math.floor);
+  let left = p - out.reduce((a, x) => a + x, 0);
+  raw.map((r, i) => [r - Math.floor(r), i] as const).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0) { out[i]++; left--; } });
+  return out.map((x) => x / 100);
+}
+
+/**
+ * Fleek's checkout fees (small order fee, buyer protection; Eryk, 4 Dec): one £ total for the bundles bought together, split
+ * between them by price and evenly between each bundle's pieces, in whole pennies. Kept on each piece as its purchase fee.
+ */
+export async function applyCheckoutFees(batchIds: string[], fee: number) {
+  const { data: its, error } = await supabase.from("stock_items").select("id, batch_id, paid").in("batch_id", batchIds).order("piece");
+  if (error) throw error;
+  const price = (b: string) => its!.filter((i) => i.batch_id === b).reduce((a, i) => a + (i.paid ?? 0), 0);
+  const per = pennies(fee, batchIds.map(price));
+  for (const [n, b] of batchIds.entries()) {
+    const ps = its!.filter((i) => i.batch_id === b), each = pennies(per[n], ps.map(() => 1));
+    for (const [k, i] of ps.entries()) { const { error: e } = await supabase.from("stock_items").update({ purchase_fee: each[k] }).eq("id", i.id); if (e) throw e; }
+  }
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
