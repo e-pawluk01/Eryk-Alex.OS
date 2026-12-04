@@ -8,6 +8,7 @@ import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, C
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
+import { PaidByPick, walletPay } from "./wallet";
 import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
@@ -266,7 +267,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
-      {shipPop && <ShippingDialog item={item} onClose={() => setShipPop(false)} onSaved={(m) => { setShipPop(false); onChanged(m); }} />}
+      {shipPop && <ShippingDialog item={item} data={data} onClose={() => setShipPop(false)} onSaved={(m) => { setShipPop(false); onChanged(m); }} />}
       {stagePop && <StageDialog item={item} stage={stagePop} onClose={() => setStagePop(null)} onSaved={(m) => { setStagePop(null); onChanged(m); }} />}
       {pillPop && <PillDialog item={item} data={data} platformId={pillPop} onClose={() => setPillPop(null)} onSaved={(m) => { setPillPop(null); onChanged(m); }} />}
       {sent && <Confirmation label="Invoice sent" value={gbp(sent.cost)} line={`Emailed to ${sent.to}`} onClose={() => setSent(null)} />}
@@ -555,15 +556,22 @@ function Location({ item, onChanged }: { item: StockItem; onChanged: (msg?: stri
 }
 
 /** Warehouse shipping (Alex, 3 Dec): the bill for this item, or its whole bundle (split between the pieces). */
-function ShippingDialog({ item, onClose, onSaved }: { item: StockItem; onClose: () => void; onSaved: (msg: string) => void }) {
+function ShippingDialog({ item, data, onClose, onSaved }: { item: StockItem; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
   const [v, setV] = useState("");
+  const [by, setBy] = useState<"card" | "wallet">("card");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const yen = Math.round(parseFloat(v.replace(/[¥,\s]/g, "")));
   const save = async () => {
     if (!(yen > 0) || saving) return;
     setSaving(true); setError(null);
-    try { await addShipping(item, yen); onSaved("Shipping added. Confirm it when the bank shows it"); }
+    try {
+      if (by === "wallet") {
+        const w = walletPay(data, yen);
+        if ("short" in w) { setError(w.short); setSaving(false); return; }
+        await addShipping(item, yen, { kind: "wallet", rate: w.rate }); onSaved("Shipping paid from the wallet");
+      } else { await addShipping(item, yen); onSaved("Shipping added. Confirm it when the bank shows it"); }
+    }
     catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
   };
   return createPortal(
@@ -574,6 +582,7 @@ function ShippingDialog({ item, onClose, onSaved }: { item: StockItem; onClose: 
         <div className={s.mitem}><span className={s.mname}>{item.name}</span></div>
         {item.pieces > 1 && <span className={s.sub}>Bundle · split between its {item.pieces} pieces</span>}
         <label className={s.fi}><span>Shipping ¥</span><input className={s.inp} inputMode="numeric" aria-label="Shipping in yen" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></label>
+        <PaidByPick value={by} onChange={setBy} data={data} />
         {error && <div className={s.err}>{error}</div>}
         <button className={s.btnw} disabled={!(yen > 0) || saving} onClick={save}>Save</button>
       </div>

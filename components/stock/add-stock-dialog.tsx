@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, ChevronDown, Check, Wind, Scissors, Ruler } from "lucide-react";
-import { addItem, addOrder, addWholesale, StockData, StockBatch, Source, StockSource } from "@/lib/stock";
+import { addItem, addOrder, addWholesale, StockData, StockBatch, Source, StockSource, NEOKYO_ORDER_FEE } from "@/lib/stock";
+import { PaidByPick, walletPay } from "./wallet";
 import s from "./stock.module.css";
 
 const cx = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(" ");
@@ -45,12 +46,14 @@ export function AddStockDialog({ data, onClose, onAdded }: {
   const [picked, setPicked] = useState<{ imported?: string; wholesale?: string }>({});
   // Imported: usually the site price includes shipping to the warehouse; untick when it doesn't (Alex, 3 Dec).
   const [whIncluded, setWhIncluded] = useState(true);
+  // Imported from Neokyo: paid by card or from the wallet; asked once per payment (Add another keeps it).
+  const [paidBy, setPaidBy] = useState<"card" | "wallet">("card");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // After Add: just a confirmation, no code (Eryk, 27 Nov), and the batch it went into (imported only).
   const [added, setAdded] = useState<{ batch: StockBatch | null } | null>(null);
   // Imported: "Add another" keeps the next order on the same bank payment (of the same source).
-  const [payment, setPayment] = useState<{ id: string; source: string } | null>(null);
+  const [payment, setPayment] = useState<{ id: string; source: string; kind: "card" | "wallet" } | null>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [more, setMore] = useState(false);
 
@@ -120,8 +123,16 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       let batch: StockBatch | null = null;
       const order = { name: f.name, brand: f.brand, category_id: f.category_id, pieces, bought_on: f.bought_on, link: f.link };
       if (src === "imported" && source) {
-        const r = await addOrder({ ...order, site_yen: Math.round(yen!), whIncluded }, payment?.source === source.name ? payment.id : null, source);
-        setPayment(another ? { id: r.paymentId, source: source.name } : null);
+        const same = payment?.source === source.name ? payment : null, kind = same ? same.kind : source.name === "Neokyo" ? paidBy : "card";
+        let by: { kind: "card" } | { kind: "wallet"; rate: number } = { kind: "card" };
+        if (kind === "wallet") {
+          const w = walletPay(data, Math.round(yen!) + NEOKYO_ORDER_FEE);
+          if ("short" in w) { setError(w.short); setSaving(false); return; }
+          by = { kind: "wallet", rate: w.rate };
+        }
+        const r = await addOrder({ ...order, site_yen: Math.round(yen!), whIncluded }, same?.id ?? null, source, by);
+        setPayment(another ? { id: r.paymentId, source: source.name, kind } : null);
+        if (!another) setPaidBy("card");
         batch = r.batch;
       } else if (src === "wholesale" && source) {
         batch = (await addWholesale({ ...order, price: yen! }, source)).batch;
@@ -221,10 +232,20 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       {/* The site price in the source's currency and how many pieces (a bundle). The bank's lines go on the payment (Eryk, 27 Nov). */}
       <div className={s.g2}>{field(`Site price ${sourceFor("imported")?.currency ?? "¥"}`, "site_yen", live, "numeric")}{field("Pieces", "pieces", live, "numeric")}</div>
       <div className={s.g2}>{mktSel(sourceFor("imported"), live)}{field("Link", "link", live)}</div>
-      <button type="button" className={s.tick} style={{ alignSelf: "flex-start", fontSize: 13, fontWeight: 400, letterSpacing: 0, textTransform: "none" }}
-        tabIndex={live ? undefined : -1} aria-pressed={live ? whIncluded : true} onClick={live ? () => setWhIncluded(!whIncluded) : undefined}>
-        Shipping to the warehouse included<span className={s.box} />
-      </button>
+      {/* Paid by and Warehouse shipping share a row (Eryk, 3 Dec; mockup v47). Paid by: Neokyo, first order of a payment only. */}
+      <div className={s.g2}>
+        {sourceFor("imported")?.name === "Neokyo" && !(live && payment?.source === "Neokyo")
+          ? <PaidByPick value={live ? paidBy : "card"} onChange={setPaidBy} data={data} live={live} /> : <span />}
+        <div className={s.fo}>
+          <span>Warehouse shipping</span>
+          <div className={s.jobs}>
+            <button type="button" className={s.tick} title="The site price includes shipping to the warehouse"
+              tabIndex={live ? undefined : -1} aria-pressed={live ? whIncluded : true} onClick={live ? () => setWhIncluded(!whIncluded) : undefined}>
+              Included<span className={s.box} />
+            </button>
+          </div>
+        </div>
+      </div>
     </>
   ) : which === "wholesale" ? (
     <>

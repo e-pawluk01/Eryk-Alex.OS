@@ -369,8 +369,8 @@ export function itemShare(i: StockItem, data: StockData) {
 /** A payment's orders (a bundle counts once), its items, its £ (estimated until confirmed) and whether it's still waiting. */
 export function paymentSummary(p: StockPayment, data: StockData) {
   if (p.ship_order) {
-    const its = data.items.filter((i) => i.order_ref === p.ship_order), waiting = p.paid == null;
-    const total = waiting ? its.reduce((a, i) => a + shipShare(i, data).gbp, 0) : (p.paid ?? 0) + (p.non_gbp_fee ?? 0) + (p.purchase_fee ?? 0);
+    const its = data.items.filter((i) => i.order_ref === p.ship_order), waiting = p.kind === "card" && p.paid == null;
+    const total = waiting ? its.reduce((a, i) => a + shipShare(i, data).gbp, 0) : p.kind === "wallet" ? (p.wallet_gbp ?? 0) : (p.paid ?? 0) + (p.non_gbp_fee ?? 0) + (p.purchase_fee ?? 0);
     return { items: its, orders: 1, total, waiting };
   }
   const its = data.items.filter((i) => i.payment_id === p.id);
@@ -391,15 +391,23 @@ export function shipShare(i: StockItem, data: StockData): { gbp: number; est: bo
   if (i.wh_ship != null) return { gbp: i.wh_ship, est: false };
   const p = i.order_ref ? data.payments.find((x) => x.ship_order === i.order_ref) : undefined;
   if (!p || p.yen == null) return { gbp: 0, est: false };
+  if (p.kind === "wallet") return { gbp: (p.wallet_gbp ?? 0) / Math.max(1, i.pieces), est: false };
   const P = p.yen / YEN_PER_GBP;
   return { gbp: (P * 1.0299 + 0.5) / Math.max(1, i.pieces), est: true };
 }
 
-/** The warehouse shipping bill for an item's order (a bundle: all its pieces). It's a card payment, confirmed later. */
-export async function addShipping(it: StockItem, yen: number) {
-  const { error } = await supabase.from("stock_payments").insert({ batch_id: it.batch_id, kind: "card", paid_on: today(), yen, ship_order: it.order_ref ?? it.id });
+/** Paid by (Eryk, 3 Dec): the card, or the Neokyo wallet at what its yen cost (£ per ¥). */
+export type PaidBy = { kind: "card" } | { kind: "wallet"; rate: number };
+
+/**
+ * The warehouse shipping bill for an item's order (a bundle: all its pieces). By card it's confirmed later with the bank's
+ * lines; from the wallet it's settled now, split evenly between the pieces.
+ */
+export async function addShipping(it: StockItem, yen: number, by: PaidBy = { kind: "card" }) {
+  const wallet = by.kind === "wallet" ? round2(yen * by.rate) : null;
+  const { error } = await supabase.from("stock_payments").insert({ batch_id: it.batch_id, kind: by.kind, paid_on: today(), yen, ship_order: it.order_ref ?? it.id, wallet_gbp: wallet });
   if (error) throw error;
-  const q = supabase.from("stock_items").update({ wh_ship_due: false });
+  const q = supabase.from("stock_items").update(wallet != null ? { wh_ship_due: false, wh_ship: round2(wallet / Math.max(1, it.pieces)) } : { wh_ship_due: false });
   const { error: e2 } = await (it.order_ref ? q.eq("order_ref", it.order_ref) : q.eq("id", it.id));
   if (e2) throw e2;
 }
@@ -411,14 +419,17 @@ const codePrefix = (b: StockBatch, src: StockSource) => `${src.code}${b.number}-
  * Add stock → Imported: one order on a card payment. A bundle (pieces > 1) becomes one item per piece, each with its own code.
  * Pass the payment from the last "Add another" to keep orders on the same payment; returns it for the next one.
  */
-export async function addOrder(o: NewOrder, paymentId: string | null, src: StockSource): Promise<{ codes: string[]; paymentId: string; batch: StockBatch }> {
+export async function addOrder(o: NewOrder, paymentId: string | null, src: StockSource, by: PaidBy = { kind: "card" }): Promise<{ codes: string[]; paymentId: string; batch: StockBatch }> {
   const batch = await collectingBatch(src.name);
   let pay = paymentId;
   if (!pay) {
-    const { data, error } = await supabase.from("stock_payments").insert({ batch_id: batch.id, kind: "card", paid_on: today() }).select("id").single();
+    const { data, error } = await supabase.from("stock_payments").insert({ batch_id: batch.id, kind: by.kind, paid_on: today(), ...(by.kind === "wallet" ? { yen: 0, wallet_gbp: 0 } : {}) }).select("id").single();
     if (error) throw error;
     pay = data.id as string;
   }
+  // From the wallet: no bank lines. Each piece costs its share of the order's yen at the wallet's rate.
+  const orderYen = o.site_yen + (src.name === "Neokyo" ? NEOKYO_ORDER_FEE : 0);
+  const walletPiece = by.kind === "wallet" ? round2(orderYen * by.rate / Math.max(1, o.pieces)) : null;
   const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
   const order_ref = crypto.randomUUID(), codes: string[] = [];
   for (let k = 1; k <= o.pieces; k++) {
@@ -428,9 +439,16 @@ export async function addOrder(o: NewOrder, paymentId: string | null, src: Stock
       code, source: "imported", status: "paid", batch_id: batch.id, name: o.name.trim(), brand: blank(o.brand), category_id: o.category_id,
       bought_on: blank(o.bought_on), link: blank(o.link), payment_id: pay, site_yen: o.site_yen, order_ref, pieces: o.pieces, piece: k,
       wh_ship_due: o.whIncluded === false,
+      ...(walletPiece != null ? { paid: walletPiece, non_gbp_fee: 0, purchase_fee: 0 } : {}),
     });
     if (error) throw error;
     codes.push(code as string);
+  }
+  if (by.kind === "wallet") {
+    const { data: p, error } = await supabase.from("stock_payments").select("yen, wallet_gbp").eq("id", pay).single();
+    if (error) throw error;
+    const { error: e2 } = await supabase.from("stock_payments").update({ yen: (p.yen ?? 0) + orderYen, wallet_gbp: round2((p.wallet_gbp ?? 0) + walletPiece! * o.pieces) }).eq("id", pay);
+    if (e2) throw e2;
   }
   return { codes, paymentId: pay, batch };
 }
