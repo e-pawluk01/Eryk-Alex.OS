@@ -376,3 +376,17 @@
 .ords .tick { display: grid; grid-template-columns: 56px minmax(0,1fr) auto; gap: 12px; text-align: left; }
 .ords .box { flex: none; }
 .ords .bn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Sold (mockup): Record a sale's bundle picker and the bundle check */
+.quiet { align-self: flex-start; background: none; border: 0; padding: 0; font-size: 12px; color: var(--muted) !important; cursor: pointer; }
+.quiet:hover { color: #fff !important; }
+.bsearch { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); color: var(--dim, #8b8b8b); }
+.bsearch input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; padding: 9px 0; font-size: 13px; color: var(--fg); }
+.blist { height: 184px; overflow-y: auto; flex: none; border: 1px solid var(--line); border-radius: 10px; background: var(--card, #050505); }
+.brow { width: 100%; display: grid !important; grid-template-columns: 56px minmax(0,1fr) auto 22px; gap: 12px; align-items: center; padding: 10px 12px !important; border: 0; border-bottom: 1px solid var(--line2); background: transparent; text-align: left; font-weight: 400 !important; font-size: 13px !important; }
+.brow:last-child { border-bottom: 0; }
+.blist2 { border: 1px solid var(--line); border-radius: 10px; background: var(--card, #050505); }
+.bcrow { display: grid; grid-template-columns: minmax(0,1fr) 64px 72px; gap: 14px; align-items: center; padding: 14px; border-bottom: 1px solid var(--line2); font-size: 13px; }
+.bcrow:first-child { padding: 10px 14px; }
+.bcrow:last-child { border-bottom: 0; }
+.brow .bn, .bcrow .bn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
