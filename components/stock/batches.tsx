@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
-  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund } from "@/lib/stock";
+  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek } from "@/lib/stock";
 import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
@@ -100,12 +100,15 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
   const canLose = batch.status === "pending" || batch.status === "shipped";
   const lost = batch.status === "lost";
   const imported = sourceOf(batch, data).kind === "imported";
+  // Fleek ⋯ → Order refunded (mockup v59–60): £ back to the card
+  const [fRefund, setFRefund] = useState(false);
+  const canRefund = !imported && !["lost", "refunded"].includes(batch.status);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding && !ckOpen && !losing) { if (menu) setMenu(false); else onClose(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding && !ckOpen && !losing && !fRefund) { if (menu) setMenu(false); else onClose(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, menu, confirming, refunding, ckOpen, losing]);
+  }, [onClose, menu, confirming, refunding, ckOpen, losing, fRefund]);
 
   return createPortal(
     <div className={s.root}>
@@ -115,10 +118,11 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
           <div className={s.idrow}>
             <span className={s.mono}>{batch.proxy}</span><span style={{ flex: 1 }} />
             {/* rare actions live in the ⋯ menu, never as big buttons (Eryk, 23 Nov) */}
-            {(fleek || canLose || lost) && (
+            {(fleek || canLose || lost || canRefund) && (
               <span className={s.owrap}>
                 <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
                 {menu && <span className={s.omenu} role="menu">
+                  {canRefund && <button role="menuitem" onClick={() => { setMenu(false); setFRefund(true); }}>Order refunded</button>}
                   {fleek && <button role="menuitem" onClick={() => { setMenu(false); setCkOpen(true); }}>Checkout fees</button>}
                   {canLose && <button role="menuitem" onClick={() => { setMenu(false); setLosing(true); }}>Mark as lost</button>}
                   {lost && <button role="menuitem" disabled={busy} onClick={async () => {
@@ -187,6 +191,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
             {shipped && row("Shipping purchase fee", gbp(batch.shipping_purchase_fee ?? 0))}
             {batch.arrived_on && row("Customs", gbp(batch.customs ?? 0))}
             {batch.arrived_on && row("Other costs", gbp(batch.other_costs ?? 0))}
+            {batch.refund_gbp != null && row("Refunded to card", gbp(batch.refund_gbp))}
           </div>}
           {shipped && (batch.carrier || batch.tracking) && (
             <div className={s.kvg}>
@@ -211,6 +216,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
         )}
       </aside>
       {confirming && <ConfirmPaymentDialog payment={confirming} data={data} onClose={() => setConfirming(null)} onSaved={(msg) => { setConfirming(null); onChanged(msg); }} />}
+      {fRefund && <FleekRefundDialog batch={batch} data={data} onClose={() => setFRefund(false)} onSaved={(msg) => { setFRefund(false); onChanged(msg); }} />}
       {losing && <LostDialog batch={batch} data={data} onClose={() => setLosing(false)} onSaved={(msg) => { setLosing(false); onChanged(msg); }} />}
       {ckOpen && <CheckoutFeesDialog batch={batch} data={data} onClose={() => setCkOpen(false)} onSaved={(msg) => { setCkOpen(false); onChanged(msg); }} />}
       {refunding && <OrderRefundedDialog batch={batch} data={data} onClose={() => setRefunding(false)} onSaved={(msg) => { setRefunding(false); onChanged(msg); }} />}
@@ -246,6 +252,37 @@ function ConfirmPaymentDialog({ payment, data, onClose, onSaved }: { payment: St
         {error && <div className={s.err}>{error}</div>}
         {/* Save waits until all three lines are filled in, so no message ever pushes the pop-up taller */}
         <button className={s.btnw} disabled={saving || [f.paid, f.non_gbp_fee, f.purchase_fee].some((v) => money(v) == null)} onClick={save}>Save</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Fleek Order refunded (mockup v59–60): Refund £, filled in with everything the bundle cost; the line says what will happen. */
+function FleekRefundDialog({ batch, data, onClose, onSaved }: { batch: StockBatch; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
+  const full = fleekFull(batch, data);
+  const n = data.items.filter((i) => i.batch_id === batch.id && i.status !== "refunded").length;
+  const [v, setV] = useState(full.toFixed(2));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+  const amt = money(v);
+  const isFull = amt != null && amt >= full - 0.005;
+  const save = async () => {
+    if (!(amt! > 0) || saving) return;
+    setSaving(true); setError(null);
+    try { const k = await refundFleek(batch, data, amt!); onSaved(k === "full" ? `Refunded ${gbp(amt!)} to the card. ${n} items in the bin` : `Part refund ${gbp(amt!)} to the card. Off the items’ cost`); }
+    catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
+  };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Order refunded">
+        <ModalHead title="Order refunded" onClose={onClose} />
+        <label className={s.fi}><span>Refund £</span><input className={s.inp} inputMode="decimal" aria-label="Refund" value={v} onChange={(e) => setV(e.target.value)} /></label>
+        {amt != null && amt > 0 && <span className={s.sub}>{isFull ? `Full refund: ${n} items go to the bin as Refunded` : `Part refund: the items stay, ${gbp(amt)} comes off their cost`}</span>}
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={saving || !(amt! > 0)} onClick={save}>Save</button>
       </div>
     </div>,
     document.body,
