@@ -359,3 +359,34 @@
 .money .inp { padding: 7px 9px; }
 .pcount { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pcount b { color: var(--fg); font-weight: 500; }
+.chip.warn { --c: #e8c547; } /* needs attention, e.g. Shipping due */
+
+/* Neokyo wallet view (Eryk, 3 Dec; mockup v44): a wallet card, then its history */
+.wcard { position: relative; overflow: hidden; border-radius: 14px; padding: 18px 18px 16px; background: linear-gradient(135deg, #1b1a14 0%, #0f0f10 55%, #16130b 100%); border: 1px solid #3a3424; display: flex; flex-direction: column; gap: 4px; }
+.wcard::after { content: ""; position: absolute; right: -40px; top: -40px; width: 150px; height: 150px; border-radius: 50%; background: radial-gradient(circle, rgba(232,197,71,.16), transparent 70%); pointer-events: none; }
+.wcard .wl { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); letter-spacing: .02em; }
+.wcard .wl svg { color: #e8c547; }
+.wcard .wb { font-size: 30px; font-weight: 600; color: #fff; font-variant-numeric: tabular-nums; margin-top: 8px; }
+.wcard .ww { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wlog { max-height: 220px; overflow: auto; }
+.wlog .amt { font-variant-numeric: tabular-nums; text-align: right; }
+.wlog .amt.in { color: #4ade80; }
+
+/* Order refunded rows (mockup v50): code, name (cut off), pieces pill, then an even tick */
+.ords .tick { display: grid; grid-template-columns: 56px minmax(0,1fr) auto; gap: 12px; text-align: left; }
+.ords .box { flex: none; }
+.ords .bn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Sold (mockup): Record a sale's bundle picker and the bundle check */
+.quiet { align-self: flex-start; background: none; border: 0; padding: 0; font-size: 12px; color: var(--muted) !important; cursor: pointer; }
+.quiet:hover { color: #fff !important; }
+.bsearch { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); color: var(--dim, #8b8b8b); }
+.bsearch input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; padding: 9px 0; font-size: 13px; color: var(--fg); }
+.blist { height: 184px; overflow-y: auto; flex: none; border: 1px solid var(--line); border-radius: 10px; background: var(--card, #050505); }
+.brow { width: 100%; display: grid !important; grid-template-columns: 56px minmax(0,1fr) auto 22px; gap: 12px; align-items: center; padding: 10px 12px !important; border: 0; border-bottom: 1px solid var(--line2); background: transparent; text-align: left; font-weight: 400 !important; font-size: 13px !important; }
+.brow:last-child { border-bottom: 0; }
+.blist2 { border: 1px solid var(--line); border-radius: 10px; background: var(--card, #050505); }
+.bcrow { display: grid; grid-template-columns: minmax(0,1fr) 64px 72px; gap: 14px; align-items: center; padding: 14px; border-bottom: 1px solid var(--line2); font-size: 13px; }
+.bcrow:first-child { padding: 10px 14px; }
+.bcrow:last-child { border-bottom: 0; }
+.brow .bn, .bcrow .bn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

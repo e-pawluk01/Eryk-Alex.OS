@@ -9,6 +9,7 @@ import {
   loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
+import { HowPill } from "./sold";
 import { SettingsDialog } from "./settings";
 import { ListingDialog } from "./generate";
 import { AddStockDialog } from "./add-stock-dialog";
@@ -22,6 +23,7 @@ import s from "./stock.module.css";
 
 /** The list's info column (mockup infoFor): the batch for orders, the jobs for Prep, "Measured · category" for Photos. */
 function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, category: string | undefined) {
+  if (it.status === "sold") { const x = data.sales.find((y) => y.item_id === it.id); return x ? <HowPill how={x.how_sold} bundle={x.bundle_code} short /> : null; }
   if (["paid", "in_transit", "to_check"].includes(it.status)) return batch ? <BatchTag batch={batch} data={data} /> : null;
   if (it.status === "prep") {
     // Only the jobs it needs (ticked at the check).
@@ -73,6 +75,7 @@ function priceOf(it: StockItem, data: StockData): string | null {
     return "~" + gbp(x.paid + x.nonGbp + x.purchase);
   }
   if (["live", "taken_down"].includes(it.status) && it.current_price != null) return gbp(it.current_price);
+  if (it.status === "sold") { const x = data.sales.find((y) => y.item_id === it.id); return x ? gbp(x.sold_price) : null; }
   return null;
 }
 
@@ -171,10 +174,15 @@ export function StockView() {
   const batchById = useMemo(() => new Map((data?.batches ?? []).map((b) => [b.id, b])), [data]);
   const group = GROUPS.find((g) => g.key === filter)!;
   const inGroup = (it: StockItem, g: (typeof GROUPS)[number]) => (g.statuses as readonly string[]).includes(it.status);
+  // Sold shows the last 21 days (Eryk: "Delete after 21 days not 30"); older sales are archived, still searchable.
+  const soldOn = (it: StockItem) => data?.sales.find((x) => x.item_id === it.id)?.sold_on;
+  const recentSale = (it: StockItem) => { const d = soldOn(it); return !d || differenceInCalendarDays(new Date(), parseISO(d)) <= 21; };
+  const archived = items.filter((it) => it.status === "sold" && !recentSale(it)).length;
 
   const list = q.trim()
     ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
-    : items.filter((it) => inGroup(it, group));
+    : items.filter((it) => inGroup(it, group) && (group.key !== "Sold" || recentSale(it)))
+      .sort((a, b) => group.key === "Sold" ? (soldOn(b) ?? "").localeCompare(soldOn(a) ?? "") : 0);
   const today = new Date();
 
   return (
@@ -224,10 +232,11 @@ export function StockView() {
           const batch = it.batch_id ? batchById.get(it.batch_id) : undefined;
           const since = differenceInCalendarDays(today, parseISO(it.status_since));
           const price = priceOf(it, data);
-          const due = it.status === "live" && liveInfo(it, data).dueIn <= 0;
+          // Needs attention: a ladder step due (the next stage's colour) or a warehouse shipping bill to type (gold).
+          const due = (it.status === "live" && liveInfo(it, data).dueIn <= 0) || it.wh_ship_due;
           const upOn = data.up.filter((u) => u.item_id === it.id).length;
           return (
-            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
+            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": it.wh_ship_due ? "#e8c547" : NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} title={it.wh_ship_due ? "Shipping to the warehouse due" : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
               {/* Generate: a tick to generate several in one go (not while it's generating) */}
               {filter === "Generate" && !q && it.status === "generate" && genState(it, data).state !== "generating" ? (
                 <button className={s.rtick} aria-pressed={picked.has(it.id)} aria-label={`Select ${it.name}`}
@@ -242,12 +251,16 @@ export function StockView() {
               <span className={s.since} title={`${since} days in ${STATUS_LABEL[it.status]}`}>{since}d</span>
               {/* an order's "~£" price is an estimate: grey, like the panel's headline (Eryk, 26 Nov) */}
               <span className={s.pr}>{price == null ? <span className={s.dash}>—</span> : price.startsWith("~") ? <span className={s.est}>{price}</span> : price}</span>
-              <span className={s.plat}>{it.status === "live" || it.status === "taken_down"
+              <span className={s.plat}>{it.status === "sold"
+                ? (() => { const left = data.up.filter((u) => u.item_id === it.id).length, x = data.sales.find((y) => y.item_id === it.id);
+                    return left ? <span className={s.pcount} >{left} to take down</span> : <span className={s.pcount}>{data.platforms.find((p) => p.id === x?.platform_id)?.name ?? "—"}</span>; })()
+                : it.status === "live" || it.status === "taken_down"
                 ? <span className={s.pcount} title={`Live on ${upOn} of ${data.platforms.length}`}><b>{upOn}</b>/{data.platforms.length} live</span>
                 : <span className={s.dash}>—</span>}</span>
             </div>
           );
         })}
+        {filter === "Sold" && !q && archived > 0 && <div className={s.empty} style={{ padding: 14, fontSize: 12, borderTop: "1px solid var(--line2)" }}>{archived} archived</div>}
       </div>
 
       {filter === "Generate" && picked.size > 0 ? (

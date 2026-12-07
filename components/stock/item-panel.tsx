@@ -4,11 +4,14 @@
 // Prep (job ticks + measuring form) and Photos. Tabs: Overview, Photos, Details (+ history).
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder } from "lucide-react";
+import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal, EyeOff } from "lucide-react";
+import { OrderRefundedDialog } from "./batches";
+import { SaleDialog, HowPill } from "./sold";
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage } from "@/lib/stock";
+import { PaidByPick, walletPay } from "./wallet";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -41,7 +44,16 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   // Live: the "what changed?" pop-up for a stage, and a tapped platform pill.
   const isLive = item.status === "live" || item.status === "taken_down";
   const [stagePop, setStagePop] = useState<Stage | null>(null);
+  // Sold (mockup): Sale on a Live item opens Record a sale; a sold item shows its sale and can be Returned.
+  const [selling, setSelling] = useState(false);
+  const sale = item.status === "sold" ? data.sales.find((x) => x.item_id === item.id) : undefined;
+  const pname = (id: string | null) => data.platforms.find((x) => x.id === id)?.name ?? "";
+  const stillUp = item.status === "sold" ? data.up.filter((u) => u.item_id === item.id) : [];
   const [pillPop, setPillPop] = useState<string | null>(null);
+  const [shipPop, setShipPop] = useState(false);
+  // ⋯ → Order refunded (mockup v49–51): this item's order, a bundle all at once
+  const [menu, setMenu] = useState(false);
+  const [refunding, setRefunding] = useState(false);
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
   const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string }>({ pf: new Set(), listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
@@ -81,7 +93,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
 
   // The headline: an order shows its rough price so far (paid + its two bank fees), marked "~".
   const rough = (item.paid ?? 0) + (item.non_gbp_fee ?? 0) + (item.purchase_fee ?? 0);
-  const headline = isOrder && (item.paid != null || item.non_gbp_fee != null || item.purchase_fee != null)
+  const headline = sale ? <span className={s.hl}><b>{gbp(sale.sold_price)}</b> sold</span>
+    : isOrder && (item.paid != null || item.non_gbp_fee != null || item.purchase_fee != null)
     ? <span className={s.hl}><b className={s.muted}>{item.item_cost != null ? gbp(item.item_cost) : "~" + gbp(rough)}</b></span>
     : null;
 
@@ -115,16 +128,26 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           <div className={s.idrow}>
             <span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span>
             {/* Generate: Generating… / Failed in the header (Eryk, 30 Nov) */}
+            {/* Warehouse shipping still to type (Alex, 3 Dec): the pill opens the bill */}
+            {item.wh_ship_due && item.status === "paid" && <button className={cx(s.chip, s.warn)} style={{ marginLeft: 10, border: 0, cursor: "pointer" }} onClick={() => setShipPop(true)}>Shipping due</button>}
             {gen?.state === "generating" && <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 10 } as React.CSSProperties} role="status">Generating…</span>}
             {gen?.state === "failed" && <span className={cx(s.chip, s.bad)} style={{ marginLeft: 10 }} title={`${gen.failed.join(", ")} didn't generate`}>Failed</span>}
             <span style={{ flex: 1 }} />
+            {item.status === "paid" && item.order_ref && (
+              <span className={s.owrap}>
+                <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
+                {menu && <span className={s.omenu} role="menu" style={{ left: "auto", right: 0 }}><button role="menuitem" onClick={() => { setMenu(false); setRefunding(true); }}>Order refunded</button></span>}
+              </span>
+            )}
             <button className={s.x} onClick={onClose} aria-label="Close"><X className="w-5 h-5" /></button>
           </div>
         </div>
         <div className={s.sbody}>
           <div className={s.ptop}><span className={s.pname}>{item.name}<PiecePill item={item} /></span>{headline}</div>
           <div className={s.liverow}>
-            {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} /> : <StatusChip status={item.status} />}
+            {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} />
+              : sale ? <><span className={s.stl}>Sold:</span>{sale.platform_id && <span className={cx(s.pchip, s.on)} style={{ cursor: "default" }}>{pname(sale.platform_id)}</span>}<HowPill how={sale.how_sold} bundle={sale.bundle_code} /></>
+              : <StatusChip status={item.status} />}
             {isOrder && batch && <BatchTag batch={batch} data={data} />}
           </div>
           <div className={s.ptabs} role="tablist">
@@ -142,6 +165,33 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                 </div>
               )}
               {isLive && <LiveOverview item={item} data={data} onStage={setStagePop} />}
+              {sale && (() => {
+                const reached = stageReached(item.stage), h = howSold(item, sale.sold_price);
+                return (
+                  <div className={s.ov} style={{ gap: 14 }}>
+                    <div className={s.tbar} aria-label={`Sold at ${item.stage ? STAGE_NAME[item.stage] : "the start"}`}>
+                      <div className={cx(s.track, s.grad)}>
+                        <span className={s.rest} style={{ width: `${100 - reached * 25}%` }} />
+                        {[25, 50, 75].map((x) => <span key={x} className={s.cut} style={{ left: `${x}%` }} />)}
+                      </div>
+                    </div>
+                    {h.pct != null && <div className={s.irow}><Tag className="w-4 h-4" /><span>{h.pct}% of listed</span></div>}
+                    <div className={s.irow}><Calendar className="w-4 h-4" /><span>{dateLabel(sale.sold_on)}</span></div>
+                    {stillUp.length > 0 && (
+                      <div className={s.irow} title="Take down elsewhere"><EyeOff className="w-4 h-4" />
+                        <div className={s.cbrow}>
+                          {stillUp.map((u) => (
+                            <button key={u.id} className={s.tick} aria-pressed={false} aria-label={`Taken down from ${pname(u.platform_id)}`} disabled={busy}
+                              onClick={async () => { setBusy(true); try { await soldTakenDown(item, u.platform_id, data); onChanged(`Taken down from ${pname(u.platform_id)}`); } catch (e: any) { onChanged(e?.message || "Couldn't save it."); } setBusy(false); }}>
+                              {pname(u.platform_id)}<span className={s.box} />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {item.status === "upload" && (
                 <div className={s.ov} style={{ gap: 14 }}>
                   <div className={s.lrow}><span className={s.lbl}>Uploaded to</span></div>
@@ -185,11 +235,21 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                 row("Paid", item.paid != null ? gbp(item.paid) : null, isOrder && "paid"),
                 row("Non-GBP fee", item.non_gbp_fee != null ? gbp(item.non_gbp_fee) : null, isOrder && "non_gbp_fee"),
                 row("Purchase fee", item.purchase_fee != null ? gbp(item.purchase_fee) : null, isOrder && "purchase_fee"),
+                (() => { const w = shipShare(item, data); return w.gbp ? row("Warehouse shipping", (w.est ? "~" : "") + gbp(w.gbp)) : null; })(),
+              ])}
+              {sale && group("Sale", [
+                row("Sold for", gbp(sale.sold_price)),
+                row("How it sold", sale.bundle_code ? `Bundle ${sale.bundle_code} · ${sale.how_sold ?? ""}` : (() => { const h = howSold(item, sale.sold_price); return `${sale.how_sold ?? h.label}${h.pct != null ? ` · ${h.pct}% of listed` : ""}`; })()),
+                row("Platform", pname(sale.platform_id)),
+                row("Fees", gbp(sale.fees ?? 0)), row("Shipping", gbp(sale.shipping ?? 0)),
+                item.item_cost != null ? row("Profit", gbp(sale.sold_price - item.item_cost - (sale.fees ?? 0) - (sale.shipping ?? 0))) : null,
               ])}
               {group("Dates", [row("Added", item.date_added ? dateLabel(item.date_added) : null)])}
               {group("Item", [
                 row("Name", item.name, "name"), row("Category", category, "category_id"), row("Brand", item.brand, "brand"),
-                ["imported", "wholesale"].includes(item.source) ? null : row("Sourced from", item.bought_on, "bought_on"),
+                ["imported", "wholesale"].includes(item.source) ? null
+                  : item.source === "donated" ? row("Sourced from", item.bought_on || "Donated", "bought_on") // says Donated, not — (Eryk, 3 Dec)
+                  : row("Sourced from", item.bought_on, "bought_on"),
                 // One-off: its price can be added or changed later (Eryk, 2 Dec)
                 item.source === "online" ? row("Item cost", item.item_cost != null ? gbp(item.item_cost) : null, "item_cost") : null,
                 item.size ? row("Size", item.size, "size") : null,
@@ -229,7 +289,13 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           </div>
         )}
         {item.status === "live" && (
-          <div className={s.foot}><LiveFoot item={item} busy={busy} onStage={setStagePop} onChanged={onChanged} /></div>
+          <div className={s.foot}><LiveFoot item={item} busy={busy} onStage={setStagePop} onChanged={onChanged} /><button className={s.btnw} style={{ flex: "0 1 160px" }} disabled={busy} onClick={() => setSelling(true)}>Sale</button></div>
+        )}
+        {sale && (
+          <div className={s.foot}>
+            <button className={s.btn} style={{ flex: 1 }} disabled={busy}
+              onClick={async () => { setBusy(true); try { await returnSale(item, data); onChanged("Sale undone. Back to Upload to relist"); } catch (e: any) { onChanged(e?.message || "Couldn't save it."); } setBusy(false); }}>Returned</button>
+          </div>
         )}
         {item.status === "upload" && (
           <div className={s.foot} style={{ justifyContent: "flex-end" }}>
@@ -262,6 +328,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
+      {selling && <SaleDialog item={item} data={data} onClose={() => setSelling(false)} onSaved={(m) => { setSelling(false); onChanged(m); }} />}
+      {refunding && item.order_ref && <OrderRefundedDialog order={item.order_ref} data={data} onClose={() => setRefunding(false)} onSaved={(m) => { setRefunding(false); onChanged(m); }} />}
+      {shipPop && <ShippingDialog item={item} data={data} onClose={() => setShipPop(false)} onSaved={(m) => { setShipPop(false); onChanged(m); }} />}
       {stagePop && <StageDialog item={item} stage={stagePop} onClose={() => setStagePop(null)} onSaved={(m) => { setStagePop(null); onChanged(m); }} />}
       {pillPop && <PillDialog item={item} data={data} platformId={pillPop} onClose={() => setPillPop(null)} onSaved={(m) => { setPillPop(null); onChanged(m); }} />}
       {sent && <Confirmation label="Invoice sent" value={gbp(sent.cost)} line={`Emailed to ${sent.to}`} onClose={() => setSent(null)} />}
@@ -546,5 +615,41 @@ function Location({ item, onChanged }: { item: StockItem; onChanged: (msg?: stri
         </span>
       </div>
     </div>
+  );
+}
+
+/** Warehouse shipping (Alex, 3 Dec): the bill for this item, or its whole bundle (split between the pieces). */
+function ShippingDialog({ item, data, onClose, onSaved }: { item: StockItem; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
+  const [v, setV] = useState("");
+  const [by, setBy] = useState<"card" | "wallet">("card");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const yen = Math.round(parseFloat(v.replace(/[¥,\s]/g, "")));
+  const save = async () => {
+    if (!(yen > 0) || saving) return;
+    setSaving(true); setError(null);
+    try {
+      if (by === "wallet") {
+        const w = walletPay(data, yen);
+        if ("short" in w) { setError(w.short); setSaving(false); return; }
+        await addShipping(item, yen, { kind: "wallet", rate: w.rate }); onSaved("Shipping paid from the wallet");
+      } else { await addShipping(item, yen); onSaved("Shipping added. Confirm it when the bank shows it"); }
+    }
+    catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
+  };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Warehouse shipping">
+        <ModalHead title="Warehouse shipping" onClose={onClose} />
+        <div className={s.mitem}><span className={s.mname}>{item.name}</span></div>
+        {item.pieces > 1 && <span className={s.sub}>Bundle · split between its {item.pieces} pieces</span>}
+        <label className={s.fi}><span>Shipping ¥</span><input className={s.inp} inputMode="numeric" aria-label="Shipping in yen" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></label>
+        <PaidByPick value={by} onChange={setBy} data={data} />
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={!(yen > 0) || saving} onClick={save}>Save</button>
+      </div>
+    </div>,
+    document.body,
   );
 }
