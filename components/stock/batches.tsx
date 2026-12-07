@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
-  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees } from "@/lib/stock";
+  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund } from "@/lib/stock";
 import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
@@ -14,7 +14,7 @@ import s from "./stock.module.css";
 const ACTIVE: StockBatch["status"][] = ["pending", "collecting", "shipped", "arrived"];
 
 /** The one thing to do next with a batch (mockup bAct): Ship, then Arrived, then Check. */
-export const batchAction = (b: StockBatch) =>
+export const batchAction = (b: StockBatch) => claimOpen(b) ? "Refund" :
   b.status === "collecting" || b.status === "pending" ? "Ship" : b.status === "shipped" ? "Arrived" : b.status === "arrived" ? "Check" : null;
 
 export function BatchList({ data, onOpen, onAction }: {
@@ -54,8 +54,9 @@ export function BatchList({ data, onOpen, onAction }: {
   const newestFirst = [...data.batches].sort((a, b) => b.number - a.number);
   return (
     <>
-      {section("Batches", newestFirst.filter((b) => ACTIVE.includes(b.status)))}
-      {section("Previous", newestFirst.filter((b) => !ACTIVE.includes(b.status)), "Return")}
+      {/* a lost batch stays here until its claim is closed */}
+      {section("Batches", newestFirst.filter((b) => ACTIVE.includes(b.status) || claimOpen(b)))}
+      {section("Previous", newestFirst.filter((b) => !ACTIVE.includes(b.status) && !claimOpen(b)), "Return")}
     </>
   );
 }
@@ -93,12 +94,18 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
   const [refunding, setRefunding] = useState(false);
   const [ckOpen, setCkOpen] = useState(false);
   const fleek = batch.status === "pending" && sourceOf(batch, data)?.kind === "wholesale";
+  // Lost / Turned up (mockup v57–58): Mark as lost on a Pending or Shipped batch; Turned up on a lost one.
+  const [losing, setLosing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const canLose = batch.status === "pending" || batch.status === "shipped";
+  const lost = batch.status === "lost";
+  const imported = sourceOf(batch, data).kind === "imported";
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding && !ckOpen) { if (menu) setMenu(false); else onClose(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding && !ckOpen && !losing) { if (menu) setMenu(false); else onClose(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, menu, confirming, refunding, ckOpen]);
+  }, [onClose, menu, confirming, refunding, ckOpen, losing]);
 
   return createPortal(
     <div className={s.root}>
@@ -108,10 +115,18 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
           <div className={s.idrow}>
             <span className={s.mono}>{batch.proxy}</span><span style={{ flex: 1 }} />
             {/* rare actions live in the ⋯ menu, never as big buttons (Eryk, 23 Nov) */}
-            {fleek && (
+            {(fleek || canLose || lost) && (
               <span className={s.owrap}>
                 <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
-                {menu && <span className={s.omenu} role="menu"><button role="menuitem" onClick={() => { setMenu(false); setCkOpen(true); }}>Checkout fees</button></span>}
+                {menu && <span className={s.omenu} role="menu">
+                  {fleek && <button role="menuitem" onClick={() => { setMenu(false); setCkOpen(true); }}>Checkout fees</button>}
+                  {canLose && <button role="menuitem" onClick={() => { setMenu(false); setLosing(true); }}>Mark as lost</button>}
+                  {lost && <button role="menuitem" disabled={busy} onClick={async () => {
+                    setMenu(false); setBusy(true);
+                    try { await turnedUp(batch); onChanged(`${batch.proxy} ${batch.number} back in transit`); } catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
+                    setBusy(false);
+                  }}>Turned up</button>}
+                </span>}
               </span>
             )}
             {batch.status === "collecting" && openOrders.length > 0 && (
@@ -126,11 +141,12 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
         <div className={s.sbody}>
           <div className={s.ptop}><span className={s.pname}>{batch.proxy} {batch.number}</span>
             <span className={s.ptopr}><ReturnPill batch={batch} data={data} /><span className={s.hl}><b className={t.est ? s.est : undefined}>{t.est ? "~" : ""}{gbp(t.total)}</b> total</span></span></div>
-          <div className={s.liverow}><BatchChip status={batch.status} /></div>
+          <div className={s.liverow}><BatchChip status={batch.status} />{claimOpen(batch) && <span className={cx(s.chip, s.warn)}>Claim open</span>}</div>
           <div className={s.ov} style={{ gap: 14 }}>
             <div className={s.irow}><Calendar className="w-4 h-4" /><span>Started {dateLabel(batch.started_on)}</span></div>
             {batch.shipped_on && <div className={s.irow}><Ship className="w-4 h-4" /><span>Shipped {dateLabel(batch.shipped_on)}</span></div>}
             {batch.arrived_on && <div className={s.irow}><Package className="w-4 h-4" /><span>Arrived {dateLabel(batch.arrived_on)}</span></div>}
+            {lost && batch.lost_on && <div className={s.irow}><PackageX className="w-4 h-4" /><span>Lost {dateLabel(batch.lost_on)}</span></div>}
           </div>
           {/* Payments above Costs (Eryk, 27 Nov): a card payment waiting for its bank lines gets Confirm, like a batch row's action. */}
           {payments.length > 0 && (
@@ -151,7 +167,15 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
               })}
             </div>
           )}
-          <div className={s.kvg}>
+          {lost ? (
+            // A lost batch (mockup): its total cost, the refund (Claim open until typed), and the loss once it's closed.
+            <div className={s.kvg}>
+              <span className={s.lbl}>Costs</span>
+              {row("Total cost", E(t.total))}
+              {row("Refund", claimOpen(batch) ? "Claim open" : imported && batch.lost_refund_yen ? `¥${batch.lost_refund_yen.toLocaleString("en-GB")} to wallet` : gbp(batch.lost_refund_gbp ?? 0))}
+              {!claimOpen(batch) && row("Loss", gbp(Math.max(0, t.total - (batch.lost_refund_gbp ?? 0))))}
+            </div>
+          ) : <div className={s.kvg}>
             <span className={s.lbl}>Costs</span>
             {row("Items", E(t.prices))}
             {/* The bank's lines, never merged (Eryk, 25 Nov). */}
@@ -163,7 +187,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
             {shipped && row("Shipping purchase fee", gbp(batch.shipping_purchase_fee ?? 0))}
             {batch.arrived_on && row("Customs", gbp(batch.customs ?? 0))}
             {batch.arrived_on && row("Other costs", gbp(batch.other_costs ?? 0))}
-          </div>
+          </div>}
           {shipped && (batch.carrier || batch.tracking) && (
             <div className={s.kvg}>
               <span className={s.lbl}>Parcel</span>
@@ -187,6 +211,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
         )}
       </aside>
       {confirming && <ConfirmPaymentDialog payment={confirming} data={data} onClose={() => setConfirming(null)} onSaved={(msg) => { setConfirming(null); onChanged(msg); }} />}
+      {losing && <LostDialog batch={batch} data={data} onClose={() => setLosing(false)} onSaved={(msg) => { setLosing(false); onChanged(msg); }} />}
       {ckOpen && <CheckoutFeesDialog batch={batch} data={data} onClose={() => setCkOpen(false)} onSaved={(msg) => { setCkOpen(false); onChanged(msg); }} />}
       {refunding && <OrderRefundedDialog batch={batch} data={data} onClose={() => setRefunding(false)} onSaved={(msg) => { setRefunding(false); onChanged(msg); }} />}
     </div>,
@@ -221,6 +246,64 @@ function ConfirmPaymentDialog({ payment, data, onClose, onSaved }: { payment: St
         {error && <div className={s.err}>{error}</div>}
         {/* Save waits until all three lines are filled in, so no message ever pushes the pop-up taller */}
         <button className={s.btnw} disabled={saving || [f.paid, f.non_gbp_fee, f.purchase_fee].some((v) => money(v) == null)} onClick={save}>Save</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Mark as lost (mockup): the date, and how many items go to the bin. */
+function LostDialog({ batch, data, onClose, onSaved }: { batch: StockBatch; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
+  const [on, setOn] = useState(todayIso());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+  const n = data.items.filter((i) => i.batch_id === batch.id && ["paid", "in_transit"].includes(i.status)).length;
+  const save = async () => {
+    if (!on || saving) return;
+    setSaving(true); setError(null);
+    try { await markLost(batch, on); onSaved(`${batch.proxy} ${batch.number} lost. ${n} item${n === 1 ? "" : "s"} moved to the bin`); }
+    catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
+  };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm, s.ovis)} role="dialog" aria-modal="true" aria-label={`Batch ${batch.number} lost`}>
+        <ModalHead title={`Batch ${batch.number} lost`} onClose={onClose} />
+        <div className={s.fi}><span>Lost on</span><div className={s.dp}><DatePicker value={on || null} onChange={(d) => setOn(d ?? "")} placeholder="Pick a date" /></div></div>
+        <span className={s.sub}>{n} item{n === 1 ? "" : "s"} go to the bin as Lost</span>
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={saving || !on} onClick={save}>Save</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** A lost batch's refund (mockup v57): Imported in ¥ into the Neokyo wallet (Neokyo credits refunds there), Wholesale in £. Or No refund. */
+export function LostRefundDialog({ batch, data, onClose, onSaved }: { batch: StockBatch; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
+  const imported = sourceOf(batch, data).kind === "imported", cur = sourceOf(batch, data).currency;
+  const [v, setV] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+  const save = async (amount: number) => {
+    if (saving) return;
+    setSaving(true); setError(null);
+    try { await saveLostRefund(batch, data, amount); onSaved(!amount ? "No refund. Claim closed" : imported ? `${cur === "¥" ? "¥" : cur + " "}${Math.round(amount).toLocaleString("en-GB")} back in the wallet. Claim closed` : `Refund ${gbp(amount)} saved. Claim closed`); }
+    catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
+  };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label={`Batch ${batch.number} refund`}>
+        <ModalHead title={`Batch ${batch.number} refund`} onClose={onClose} />
+        <label className={s.fi}><span>{imported ? `Refund to wallet ${cur}` : "Refund £"}</span><input className={s.inp} inputMode={imported ? "numeric" : "decimal"} aria-label="Refund" value={v} onChange={(e) => setV(e.target.value)} /></label>
+        {error && <div className={s.err}>{error}</div>}
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className={s.btn} style={{ flex: 1 }} disabled={saving} onClick={() => save(0)}>No refund</button>
+          <button className={s.btnw} style={{ flex: 1 }} disabled={saving || !(money(v)! > 0)} onClick={() => save(money(v)!)}>Save</button>
+        </div>
       </div>
     </div>,
     document.body,
@@ -323,14 +406,16 @@ export function OrderRefundedDialog({ batch, order, data, onClose, onSaved }: { 
 const todayIso = () => new Date().toLocaleDateString("en-CA");
 const money = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
 
-export function ShipDialog({ batch, reopen = true, onClose, onShipped }: {
+export function ShipDialog({ batch, reopen = true, currency, onClose, onShipped }: {
   batch: StockBatch;
+  /** Imported: the site's currency, for Shipping ¥ (Eryk, 7 Dec). */
+  currency?: string;
   /** Start the source's next collecting batch (Imported); not for Wholesale. */
   reopen?: boolean;
   onClose: () => void;
   onShipped: (next: number | null) => void;
 }) {
-  const [f, setF] = useState({ shipped_on: todayIso(), carrier: "", shipping_paid: "", shipping_non_gbp_fee: "", shipping_purchase_fee: "", tracking: "" });
+  const [f, setF] = useState({ shipped_on: todayIso(), carrier: "", shipping_paid: "", shipping_non_gbp_fee: "", shipping_purchase_fee: "", shipping_yen: "", tracking: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((p) => ({ ...p, [k]: e.target.value }));
@@ -349,6 +434,7 @@ export function ShipDialog({ batch, reopen = true, onClose, onShipped }: {
       const next = await shipBatch(batch, {
         shipped_on: f.shipped_on, carrier: f.carrier, tracking: f.tracking,
         shipping_paid: money(f.shipping_paid), shipping_non_gbp_fee: money(f.shipping_non_gbp_fee), shipping_purchase_fee: money(f.shipping_purchase_fee),
+        shipping_yen: currency && money(f.shipping_yen) != null ? Math.round(money(f.shipping_yen)!) : null,
       }, reopen);
       onShipped(next);
     } catch (e: any) {
@@ -367,7 +453,13 @@ export function ShipDialog({ batch, reopen = true, onClose, onShipped }: {
           <label className={s.fi}><span>Carrier</span><input className={s.inp} value={f.carrier} onChange={set("carrier")} aria-label="Carrier" /></label>
         </div>
         {/* The bank's three lines for the shipping payment: the charge, then its two fees. */}
-        <label className={s.fi}><span>Shipping £</span><input className={s.inp} inputMode="decimal" value={f.shipping_paid} onChange={set("shipping_paid")} aria-label="Shipping paid" /></label>
+        {currency ? (
+          // Shipping in the site's currency too, so a refund in yen can be valued exactly (Eryk, 7 Dec; mockup v58)
+          <div className={s.g2}>
+            <label className={s.fi}><span>Shipping {currency}</span><input className={s.inp} inputMode="numeric" value={f.shipping_yen} onChange={set("shipping_yen")} aria-label="Shipping on the site" /></label>
+            <label className={s.fi}><span>Shipping £</span><input className={s.inp} inputMode="decimal" value={f.shipping_paid} onChange={set("shipping_paid")} aria-label="Shipping paid" /></label>
+          </div>
+        ) : <label className={s.fi}><span>Shipping £</span><input className={s.inp} inputMode="decimal" value={f.shipping_paid} onChange={set("shipping_paid")} aria-label="Shipping paid" /></label>}
         <div className={s.g2}>
           <label className={s.fi}><span>Non-GBP fee £</span><input className={s.inp} inputMode="decimal" value={f.shipping_non_gbp_fee} onChange={set("shipping_non_gbp_fee")} aria-label="Shipping non-GBP fee" /></label>
           <label className={s.fi}><span>Purchase fee £</span><input className={s.inp} inputMode="decimal" value={f.shipping_purchase_fee} onChange={set("shipping_purchase_fee")} aria-label="Shipping non-GBP purchase fee" /></label>
