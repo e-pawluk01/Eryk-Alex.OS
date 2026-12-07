@@ -181,7 +181,8 @@ export interface StockPayment {
 const PAYMENT_COLS = "id, batch_id, kind, paid_on, yen, paid, non_gbp_fee, purchase_fee, wallet_gbp, ship_order, created_at";
 
 /** A sale, for a batch's return (what has come back so far). */
-export interface StockSale { item_id: string; sold_price: number; fees: number | null; shipping: number | null }
+/** A sale (returned ones aren't loaded). In a bundle, sold_price/fees/shipping are this item's share. */
+export interface StockSale { id: string; item_id: string; sold_price: number; fees: number | null; shipping: number | null; platform_id: string | null; how_sold: string | null; bundle_id: string | null; bundle_code: string | null; sold_on: string }
 
 /** One platform's listing for an item, written at Generate (failed = the AI didn't manage it). */
 export interface StockListing { item_id: string; platform: string; title: string | null; description: string | null; failed: boolean }
@@ -212,7 +213,7 @@ export async function loadStock(): Promise<StockData> {
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
     supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start", "sources", "stage_timings"]),
     supabase.from("stock_payments").select(PAYMENT_COLS).order("created_at"),
-    supabase.from("stock_sales").select("item_id, sold_price, fees, shipping").is("returned_on", null),
+    supabase.from("stock_sales").select("id, item_id, sold_price, fees, shipping, platform_id, how_sold, bundle_id, sold_on, stock_bundles(code)").is("returned_on", null),
     supabase.from("stock_listings").select("item_id, title, description, failed, stock_platforms(name)"),
     supabase.from("stock_platforms").select("id, name").eq("active", true).order("created_at"),
     supabase.from("stock_item_platforms").select("id, item_id, platform_id, up_on").is("down_on", null),
@@ -231,7 +232,8 @@ export async function loadStock(): Promise<StockData> {
     batches: (batches.data ?? []) as StockBatch[],
     categories: (categories.data ?? []) as StockCategory[],
     payments: (payments.data ?? []) as StockPayment[],
-    sales: (sales.data ?? []).map((x) => ({ ...x, sold_price: Number(x.sold_price), fees: x.fees == null ? null : Number(x.fees), shipping: x.shipping == null ? null : Number(x.shipping) })),
+    sales: (sales.data ?? []).map((x: any) => ({ id: x.id, item_id: x.item_id, platform_id: x.platform_id, how_sold: x.how_sold, bundle_id: x.bundle_id, bundle_code: x.stock_bundles?.code ?? null, sold_on: x.sold_on,
+      sold_price: Number(x.sold_price), fees: x.fees == null ? null : Number(x.fees), shipping: x.shipping == null ? null : Number(x.shipping) })),
     settings: {
       floorMarkup: Number(settings.data?.find((r) => r.key === "floor_markup")?.value ?? 0.3),
       conditions: (settings.data?.find((r) => r.key === "conditions")?.value as string[]) ?? ["New with tags", "Like new", "Very good", "Good"],
@@ -903,4 +905,73 @@ export async function reupload(it: StockItem, platformId: string) {
     const { error: e2 } = await supabase.from("stock_items").update({ status: "live", paused_on: null, stage_date: from }).eq("id", it.id);
     if (e2) throw e2;
   }
+}
+
+// ---------- Sold (mockup: Record a sale, bundles option A, Returned; Eryk, 4 Dec) ----------
+
+/** How it sold, from the price: at or above listed, at or above the current price, or below it (an offer or a counter). */
+export function howSold(it: StockItem, price: number): { label: "Full price" | "After price drops" | "Offer"; pct: number | null } {
+  const listed = it.listed_price ?? it.current_price, cur = it.current_price ?? listed;
+  const pct = listed ? Math.round((price / listed) * 100) : null;
+  return { label: listed != null && price >= listed ? "Full price" : cur != null && price >= cur ? "After price drops" : "Offer", pct };
+}
+
+/** The items' platform rows: sold here, or ticked as taken down elsewhere. The rest stay up as "to take down". */
+async function closeUp(itemId: string, soldOn: string | null, also: string[], data: StockData) {
+  for (const u of data.up.filter((x) => x.item_id === itemId && (x.platform_id === soldOn || also.includes(x.platform_id)))) {
+    const { error } = await supabase.from("stock_item_platforms").update({ down_on: todayIso(), down_reason: u.platform_id === soldOn ? "sold_here" : "sold_elsewhere" }).eq("id", u.id);
+    if (error) throw error;
+  }
+}
+
+async function markSold(it: StockItem) {
+  const { error } = await supabase.from("stock_items").update({ status: "sold", exit_date: todayIso(), exit_reason: "sold" }).eq("id", it.id);
+  if (error) throw error;
+}
+
+/** Record a sale of one item: the price, platform, fees and postage; ticked platforms are taken down too. */
+export async function recordSale(it: StockItem, s: { price: number; platformId: string; fees: number | null; shipping: number | null; how: string; down: string[] }, data: StockData) {
+  const { error } = await supabase.from("stock_sales").insert({ item_id: it.id, sold_price: s.price, platform_id: s.platformId, fees: s.fees, shipping: s.shipping, how_sold: s.how, stage_at_sale: it.stage });
+  if (error) throw error;
+  await markSold(it);
+  await closeUp(it.id, s.platformId, s.down, data);
+}
+
+/**
+ * Record a bundle: what it sold for, split by each item's share of their current prices (Eryk: "a ratio of all items
+ * to the total"). Fees and postage are split the same way.
+ */
+export async function recordBundle(its: StockItem[], b: { total: number; platformId: string; fees: number | null; shipping: number | null; offer: "Offer" | "Counter" }, data: StockData) {
+  const { count, error: ce } = await supabase.from("stock_bundles").select("id", { count: "exact", head: true });
+  if (ce) throw ce;
+  const code = `B-${String((count ?? 0) + 1).padStart(2, "0")}`;
+  const { data: row, error } = await supabase.from("stock_bundles").insert({ code, total: b.total, platform_id: b.platformId, fees: b.fees, shipping: b.shipping, offer: b.offer.toLowerCase() }).select("id").single();
+  if (error) throw error;
+  const sum = its.reduce((a, i) => a + (i.current_price ?? 0), 0);
+  for (const i of its) {
+    const w = sum ? (i.current_price ?? 0) / sum : 1 / its.length;
+    const { error: e2 } = await supabase.from("stock_sales").insert({
+      item_id: i.id, sold_price: round2(b.total * w), platform_id: b.platformId, fees: b.fees == null ? null : round2(b.fees * w),
+      shipping: b.shipping == null ? null : round2(b.shipping * w), how_sold: b.offer, stage_at_sale: i.stage, bundle_id: row.id,
+    });
+    if (e2) throw e2;
+    await markSold(i);
+    await closeUp(i.id, b.platformId, [], data);
+  }
+  return code;
+}
+
+/** A platform it's still up on after the sale: ticked off once taken down there. */
+export async function soldTakenDown(it: StockItem, platformId: string, data: StockData) { await closeUp(it.id, null, [platformId], data); }
+
+/** Returned: the sale is undone (kept, marked returned) and the item goes back to Upload to be relisted. */
+export async function returnSale(it: StockItem, data: StockData) {
+  const sale = data.sales.find((x) => x.item_id === it.id);
+  if (sale) { const { error } = await supabase.from("stock_sales").update({ returned_on: todayIso() }).eq("id", sale.id); if (error) throw error; }
+  for (const u of data.up.filter((x) => x.item_id === it.id)) {
+    const { error } = await supabase.from("stock_item_platforms").update({ down_on: todayIso(), down_reason: "taken_down" }).eq("id", u.id);
+    if (error) throw error;
+  }
+  const { error } = await supabase.from("stock_items").update({ status: "upload", exit_date: null, exit_reason: null }).eq("id", it.id);
+  if (error) throw error;
 }
