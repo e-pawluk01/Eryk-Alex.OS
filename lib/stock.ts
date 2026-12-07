@@ -118,6 +118,10 @@ export interface StockItem {
   damaged_where: "warehouse" | "arrival" | null;
   refund: number | null;
   exit_date: string | null;
+  /** Why it left: sold, kept, damaged, lost, refunded, deleted, given_away. */
+  exit_reason: string | null;
+  /** Remove from stock: the optional Why (Eryk, 7 Dec). */
+  exit_note: string | null;
   status: ItemStatus;
   created_at: string;
   /** When it last changed status (from the log), for the Since column. */
@@ -134,7 +138,8 @@ export const STATUS_LABEL: Record<ItemStatus, string> = {
 export const STATUS_COLOUR: Record<ItemStatus, string> = {
   paid: "#8a8f98", in_transit: "#2bb3c0", to_check: "#e8c547", prep: "#d55181", photos: "#3987e5",
   generate: "#9085e9", upload: "#d95926", live: "#199e70", taken_down: "#e66767", sold: "#c9c9c9",
-  kept: "#c9c9c9", damaged: "#c9c9c9", lost: "#c9c9c9", removed: "#c9c9c9", refunded: "#fca5a5",
+  // Removed statuses each have their own colour (Eryk, 7 Dec; mockup v55)
+  kept: "#9085e9", damaged: "#e66767", lost: "#d95926", removed: "#8a8f98", refunded: "#fca5a5",
 };
 
 export const EXITS: ItemStatus[] = ["sold", "kept", "damaged", "lost", "removed", "refunded"];
@@ -154,6 +159,51 @@ export type GroupKey = (typeof GROUPS)[number]["key"];
 /** In stock = from arrival until it leaves (not while paid or in transit). */
 /** Physically with Eryk or Alex: arrived and checked, not yet gone. Location shows only for these. */
 export const atHome = (it: StockItem) => !["paid", "in_transit", "to_check"].includes(it.status) && !EXITS.includes(it.status);
+
+/** Behind the bin (mockup REMOVED): everything that left stock except a sale. */
+export const REMOVED: ItemStatus[] = ["removed", "kept", "damaged", "lost", "refunded"];
+
+/** Removed as Deleted or Given away (both are status "removed"); the others say their status. */
+export const exitLabel = (it: StockItem) =>
+  it.status === "removed" ? (it.exit_reason === "given_away" ? "Given away" : "Deleted") : STATUS_LABEL[it.status];
+export const exitColour = (it: StockItem) => (it.status === "removed" && it.exit_reason === "given_away" ? "#2bb3c0" : STATUS_COLOUR[it.status]);
+
+/** The Why column: never repeats the status (Eryk, 7 Dec). */
+export const whyOf = (it: StockItem) =>
+  it.status === "kept" ? (it.kept_by ? `By ${it.kept_by}` : null)
+  : it.status === "damaged" ? (it.damaged_where === "warehouse" ? "At the warehouse" : "On arrival")
+  : it.exit_note;
+
+/** What leaving cost: Deleted / Given away lose the item's cost (none for donated); Damaged on arrival loses its cost less any refund. */
+export const lossOf = (it: StockItem) =>
+  it.status === "removed" ? (it.source === "donated" ? 0 : it.item_cost ?? 0)
+  : it.status === "damaged" && it.damaged_where !== "warehouse" ? Math.max(0, (it.item_cost ?? 0) - (it.refund ?? 0))
+  : 0;
+
+/**
+ * Remove from stock (mockup v56): Deleted or Given away go in the bin; Kept leaves with who kept it, and the invoice
+ * goes to them (sendInvoice afterwards).
+ */
+export async function removeItem(it: StockItem, how: "deleted" | "given_away" | "kept", why: string, by?: "Eryk" | "Alex") {
+  const note = why.trim() || null;
+  const patch = how === "kept"
+    ? { status: "kept", kept_by: by, invoice_paid: false, exit_reason: "kept", exit_date: todayIso(), exit_note: note }
+    : { status: "removed", exit_reason: how, exit_date: todayIso(), exit_note: note };
+  const { error } = await supabase.from("stock_items").update(patch).eq("id", it.id).eq("status", it.status);
+  if (error) throw error;
+}
+
+/** Restore: back to the status it had before it left (from its history), and its exit cleared. */
+export async function restoreItem(it: StockItem) {
+  const { data, error } = await supabase.from("stock_log").select("from_value").eq("item_id", it.id).eq("what", "status").eq("to_value", it.status)
+    .order("created_at", { ascending: false }).limit(1);
+  if (error) throw error;
+  const back = (data?.[0]?.from_value as ItemStatus | undefined) ?? "prep";
+  const { error: e2 } = await supabase.from("stock_items").update({ status: back, exit_reason: null, exit_date: null, exit_note: null, kept_by: null, invoice_paid: null })
+    .eq("id", it.id).eq("status", it.status);
+  if (e2) throw e2;
+  return STATUS_LABEL[back];
+}
 
 export const inStock = (it: StockItem) => !["paid", "in_transit"].includes(it.status) && !EXITS.includes(it.status);
 
@@ -207,7 +257,7 @@ export interface StockData {
 
 export async function loadStock(): Promise<StockData> {
   const [items, batches, categories, log, settings, payments, sales, listings, platforms, up] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, exit_reason, exit_note, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),

@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench, X } from "lucide-react";
+import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench, X, Trash2 } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare, REMOVED, whyOf, lossOf, exitLabel,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { HowPill } from "./sold";
@@ -83,6 +83,8 @@ export function StockView() {
   const [data, setData] = useState<StockData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filter, setFilter] = useState<GroupKey>("Live");
+  // The bin (mockup): Removed items, last 21 days
+  const [bin, setBin] = useState(false);
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -179,8 +181,11 @@ export function StockView() {
   const recentSale = (it: StockItem) => { const d = soldOn(it); return !d || differenceInCalendarDays(new Date(), parseISO(d)) <= 21; };
   const archived = items.filter((it) => it.status === "sold" && !recentSale(it)).length;
 
+  const recentExit = (it: StockItem) => !it.exit_date || differenceInCalendarDays(new Date(), parseISO(it.exit_date)) <= 21;
+  const binView = bin && !q.trim();
   const list = q.trim()
     ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
+    : binView ? items.filter((it) => REMOVED.includes(it.status) && recentExit(it)).sort((a, b) => (b.exit_date ?? "").localeCompare(a.exit_date ?? ""))
     : items.filter((it) => inGroup(it, group) && (group.key !== "Sold" || recentSale(it)))
       .sort((a, b) => group.key === "Sold" ? (soldOn(b) ?? "").localeCompare(soldOn(a) ?? "") : 0);
   const today = new Date();
@@ -192,34 +197,37 @@ export function StockView() {
       <div className={s.filterrow}>
         <div className={s.filters}>
           {GROUPS.map((g) => (
-            <button key={g.key} className={cx(s.f, filter === g.key && !q && s.on)} style={{ "--c": g.colour } as React.CSSProperties} onClick={() => { setFilter(g.key); setQ(""); }}>
+            <button key={g.key} className={cx(s.f, filter === g.key && !q && !bin && s.on)} style={{ "--c": g.colour } as React.CSSProperties} onClick={() => { setFilter(g.key); setBin(false); setQ(""); }}>
               <span className={s.dot} />{g.key}<span className={s.n}>{items.filter((it) => inGroup(it, g)).length}</span>
             </button>
           ))}
         </div>
         <div className={s.rside}>
           <span className={s.tot} title="Items in stock: from arrival until they exit">{items.filter(inStock).length} in stock</span>
+          <button className={cx(s.x, bin && s.xon)} onClick={() => { setBin((b) => !b); setQ(""); }} aria-label="Removed items" title="Removed items" aria-pressed={bin}><Trash2 className="w-4 h-4" /></button>
           <button className={s.x} onClick={() => setSettings(true)} aria-label="Stock settings" title="Settings"><Wrench className="w-4 h-4" /></button>
           <button className={s.x} onClick={() => setWallet(true)} aria-label="Neokyo wallet" title="Neokyo wallet"><Wallet className="w-4 h-4" /></button>
         </div>
       </div>
 
-      {filter === "Photos" && !q && data && (
+      {binView && <div className={s.ctx}><p>Removed · last 21 days</p></div>}
+
+      {filter === "Photos" && !q && !bin && data && (
         <div className={s.ctx}>
           <p>{items.filter((it) => it.status === "photos").length} items waiting</p>
           <button className={s.ib} onClick={openInbox} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
         </div>
       )}
 
-      {filter === "Orders" && !q && data && data.batches.length > 0 && (
+      {filter === "Orders" && !q && !bin && data && data.batches.length > 0 && (
         <BatchList data={data} onOpen={(b) => setOpenBatch(b.id)} onAction={batchStep} />
       )}
 
       <div className={s.list}>
         <div className={s.rowh}>
           <span /><span className={s.lbl}>ID / SKU</span><span className={s.lbl}>Item</span><span className={s.lbl}>Status</span>
-          <span className={s.lbl}>{filter === "Orders" && !q ? "Batch" : "Stage"}</span>
-          <span className={cx(s.lbl, s.c)}>Since</span><span className={cx(s.lbl, s.c)}>{filter === "Sold" && !q ? "Sold" : "Price"}</span>
+          <span className={s.lbl}>{binView ? "Why" : filter === "Orders" && !q ? "Batch" : "Stage"}</span>
+          <span className={cx(s.lbl, s.c)}>Since</span><span className={cx(s.lbl, s.c)}>{binView ? "Loss" : filter === "Sold" && !q ? "Sold" : "Price"}</span>
           <span className={s.lbl} style={{ textAlign: "right" }}>Platforms</span>
         </div>
         {loadError ? (
@@ -246,11 +254,11 @@ export function StockView() {
               ) : <span />}
               <span className={cx(s.mono, s.id)}>{it.sku || it.code}</span>
               <span className={s.nm}><span className={s.nmt}>{it.name}</span><PiecePill item={it} /></span>
-              <span className={s.st}><StatusChip status={it.status} /></span>
-              <span className={s.info}>{infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
-              <span className={s.since} title={`${since} days in ${STATUS_LABEL[it.status]}`}>{since}d</span>
+              <span className={s.st}><StatusChip status={it.status} item={REMOVED.includes(it.status) ? it : undefined} /></span>
+              <span className={s.info}>{binView ? <span className={s.sub} style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{whyOf(it) ?? "—"}</span> : infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
+              <span className={s.since} title={`${since} days in ${REMOVED.includes(it.status) ? exitLabel(it) : STATUS_LABEL[it.status]}`}>{since}d</span>
               {/* an order's "~£" price is an estimate: grey, like the panel's headline (Eryk, 26 Nov) */}
-              <span className={s.pr}>{price == null ? <span className={s.dash}>—</span> : price.startsWith("~") ? <span className={s.est}>{price}</span> : price}</span>
+              <span className={s.pr}>{binView ? (lossOf(it) ? <span style={{ color: "#fca5a5" }}>−{gbp(lossOf(it))}</span> : <span className={s.dash}>—</span>) : price == null ? <span className={s.dash}>—</span> : price.startsWith("~") ? <span className={s.est}>{price}</span> : price}</span>
               <span className={s.plat}>{it.status === "sold"
                 ? (() => { const left = data.up.filter((u) => u.item_id === it.id).length, x = data.sales.find((y) => y.item_id === it.id);
                     return left ? <span className={s.pcount} >{left} to take down</span> : <span className={s.pcount}>{data.platforms.find((p) => p.id === x?.platform_id)?.name ?? "—"}</span>; })()
