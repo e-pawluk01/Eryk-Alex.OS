@@ -40,7 +40,7 @@ export interface StockBatch {
   number: number;
   proxy: string;
   /** pending: Wholesale only (a Fleek bundle until it ships). collecting: Imported only. */
-  status: "pending" | "collecting" | "shipped" | "arrived" | "checked" | "lost";
+  status: "pending" | "collecting" | "shipped" | "arrived" | "checked" | "lost" | "refunded";
   started_on: string;
   shipped_on: string | null;
   arrived_on: string | null;
@@ -58,8 +58,11 @@ export interface StockBatch {
   lost_refund_yen: number | null;
   lost_refund_gbp: number | null;
   lost_refund_on: string | null;
+  /** Fleek: a full refund back to the card (Eryk, 7 Dec). */
+  refund_gbp: number | null;
+  refund_on: string | null;
 }
-const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs, shipping_yen, lost_refund_yen, lost_refund_gbp, lost_refund_on";
+const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs, shipping_yen, lost_refund_yen, lost_refund_gbp, lost_refund_on, refund_gbp, refund_on";
 
 export interface StockCategory {
   id: string;
@@ -380,7 +383,8 @@ export async function addItem(n: NewItem): Promise<string> {
  * confirmed, its items' share is an estimate (est: true), shown as ~ in grey.
  */
 export function batchTotals(b: StockBatch, data: StockData) {
-  const all = data.items.filter((i) => i.batch_id === b.id), its = all.filter((i) => i.status !== "refunded");
+  // Neokyo: a refunded order's cost moves into the wallet. Fleek: it stays, and the refund comes back to the card (batchReturn).
+  const all = data.items.filter((i) => i.batch_id === b.id), its = sourceOf(b, data).kind === "wholesale" ? all : all.filter((i) => i.status !== "refunded");
   const share = (i: StockItem) => itemShare(i, data);
   const sum = (f: (x: ReturnType<typeof itemShare>) => number) => its.reduce((a, i) => a + f(share(i)), 0);
   const prices = sum((x) => x.paid), nonGbpFees = sum((x) => x.nonGbp), purchaseFees = sum((x) => x.purchase);
@@ -647,7 +651,7 @@ export function batchReturn(b: StockBatch, data: StockData) {
   const sales = data.sales.filter((x) => ids.has(x.item_id)).reduce((a, x) => a + x.sold_price - (x.fees ?? 0) - (x.shipping ?? 0), 0);
   const kept = its.filter((i) => i.status === "kept" && i.invoice_paid).reduce((a, i) => a + (i.item_cost ?? 0), 0);
   const refunds = its.filter((i) => i.status === "damaged").reduce((a, i) => a + (i.refund ?? 0), 0);
-  const back = sales + kept + refunds + (b.status === "lost" ? b.lost_refund_gbp ?? 0 : 0), profit = back - batchTotals(b, data).total;
+  const back = sales + kept + refunds + (b.status === "lost" ? b.lost_refund_gbp ?? 0 : 0) + (b.refund_gbp ?? 0), profit = back - batchTotals(b, data).total;
   return { back, profit };
 }
 
@@ -696,9 +700,45 @@ export async function saveLostRefund(b: StockBatch, data: StockData, amount: num
   if (error) throw error;
 }
 
+// ---------- Fleek refunds (Eryk, 7 Dec; mockup v59–60) ----------
+
+/** Everything a Fleek bundle cost: its price, its checkout fees (kept as each piece's purchase fee) and its shipping. */
+export function fleekFull(b: StockBatch, data: StockData) {
+  const its = data.items.filter((i) => i.batch_id === b.id && i.status !== "refunded");
+  return round2(its.reduce((a, i) => a + (i.paid ?? 0) + (i.non_gbp_fee ?? 0) + (i.purchase_fee ?? 0), 0)
+    + (b.shipping_paid ?? 0) + (b.shipping_non_gbp_fee ?? 0) + (b.shipping_purchase_fee ?? 0));
+}
+
+/**
+ * Fleek Order refunded: £ back to the card. Full (everything it cost): its items go to the bin as Refunded and the batch
+ * closes as Refunded, so nothing is lost. Less (missing items, quality): the items stay and the refund comes off their
+ * price (and landed cost, if set), split by price in whole pennies.
+ */
+export async function refundFleek(b: StockBatch, data: StockData, amount: number): Promise<"full" | "part"> {
+  const full = fleekFull(b, data), day = todayIso();
+  const its = data.items.filter((i) => i.batch_id === b.id && !EXITS.includes(i.status));
+  if (amount >= full - 0.005) {
+    const { error } = await supabase.from("stock_items").update({ status: "refunded", exit_reason: "refunded", exit_date: day }).in("id", its.map((i) => i.id));
+    if (error) throw error;
+    const { error: e2 } = await supabase.from("stock_batches").update({ status: "refunded", refund_gbp: round2(amount), refund_on: day }).eq("id", b.id);
+    if (e2) throw e2;
+    return "full";
+  }
+  const cut = pennies(amount, its.map((i) => i.paid ?? 0)), m = data.settings.floorMarkup;
+  for (const [k, i] of its.entries()) {
+    const cost = i.item_cost != null ? round2(i.item_cost - cut[k]) : null;
+    const { error } = await supabase.from("stock_items").update({
+      paid: round2((i.paid ?? 0) - cut[k]),
+      ...(cost != null ? { item_cost: cost, floor_price: round2(cost * (1 + m)) } : {}),
+    }).eq("id", i.id);
+    if (error) throw error;
+  }
+  return "part";
+}
+
 /** The date a batch's current status started (for the Since column). */
 export const batchSince = (b: StockBatch) =>
-  (b.status === "lost" ? b.lost_on : ["collecting", "pending"].includes(b.status) ? b.started_on : b.status === "shipped" ? b.shipped_on : b.arrived_on) ?? b.started_on;
+  (b.status === "lost" ? b.lost_on : b.status === "refunded" ? b.refund_on : ["collecting", "pending"].includes(b.status) ? b.started_on : b.status === "shipped" ? b.shipped_on : b.arrived_on) ?? b.started_on;
 
 /** A tracking page that works for any carrier. */
 export const trackingUrl = (tracking: string) => `https://t.17track.net/en#nums=${encodeURIComponent(tracking.trim())}`;

@@ -40,6 +40,7 @@ const BATCH_CHIP: Record<StockBatch["status"], { label: string; colour: string; 
   arrived: { label: "Arrived", colour: STATUS_COLOUR.to_check },
   checked: { label: "Checked", colour: "#6ee7b7" },
   lost: { label: "Lost", colour: "#fca5a5" },
+  refunded: { label: "Refunded", colour: "#fca5a5" },
 };
 export function BatchChip({ status }: { status: StockBatch["status"] }) {
   const c = BATCH_CHIP[status];
