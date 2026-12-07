@@ -52,8 +52,14 @@ export interface StockBatch {
   tracking: string | null;
   customs: number | null;
   other_costs: number | null;
+  /** Batch shipping in the site's currency (Eryk, 7 Dec), so a refund in yen is valued exactly. */
+  shipping_yen: number | null;
+  /** A lost batch's refund: null = claim open, 0 = no refund. Imported: yen into the wallet; Wholesale: £. */
+  lost_refund_yen: number | null;
+  lost_refund_gbp: number | null;
+  lost_refund_on: string | null;
 }
-const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs";
+const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs, shipping_yen, lost_refund_yen, lost_refund_gbp, lost_refund_on";
 
 export interface StockCategory {
   id: string;
@@ -601,6 +607,8 @@ export function walletState(data: StockData) {
     // Alex, 4 Dec: nothing is lost. The order's whole cost, bank fees included, moves into the wallet and on to what it pays for next.
     const x = itemShare(i, data); yen += pieceYen(i, data); gbpv += x.paid + x.nonGbp + x.purchase; if (x.est) est = true;
   }
+  // A lost batch's refund (Neokyo credits refunds to the wallet in yen; Eryk, 7 Dec)
+  for (const b of data.batches.filter((x) => x.status === "lost" && sourceOf(x, data).kind === "imported")) { yen += b.lost_refund_yen ?? 0; gbpv += b.lost_refund_gbp ?? 0; }
   return { yen, gbp: gbpv, est };
 }
 
@@ -622,6 +630,8 @@ export function walletLog(data: StockData): { date: string; what: string; yen: n
     r.yen += pieceYen(i, data); refunds.set(k, r);
   }
   log.push(...refunds.values());
+  for (const b of data.batches.filter((x) => x.status === "lost" && sourceOf(x, data).kind === "imported" && (x.lost_refund_yen ?? 0) > 0))
+    log.push({ date: b.lost_refund_on ?? b.lost_on ?? "", what: `Lost refund · Batch ${b.number}`, yen: b.lost_refund_yen! });
   const st = data.settings.walletStart;
   if (st.yen > 0) log.push({ date: "", what: "Before the app", yen: st.yen });
   return log.sort((x, y) => (y.date || "").localeCompare(x.date || ""));
@@ -637,8 +647,53 @@ export function batchReturn(b: StockBatch, data: StockData) {
   const sales = data.sales.filter((x) => ids.has(x.item_id)).reduce((a, x) => a + x.sold_price - (x.fees ?? 0) - (x.shipping ?? 0), 0);
   const kept = its.filter((i) => i.status === "kept" && i.invoice_paid).reduce((a, i) => a + (i.item_cost ?? 0), 0);
   const refunds = its.filter((i) => i.status === "damaged").reduce((a, i) => a + (i.refund ?? 0), 0);
-  const back = sales + kept + refunds, profit = back - batchTotals(b, data).total;
+  const back = sales + kept + refunds + (b.status === "lost" ? b.lost_refund_gbp ?? 0 : 0), profit = back - batchTotals(b, data).total;
   return { back, profit };
+}
+
+// ---------- lost batches (Eryk, 7 Dec; mockup v57–58) ----------
+
+/** A lost batch still waiting for its refund (or No refund). */
+export const claimOpen = (b: StockBatch) => b.status === "lost" && b.lost_refund_yen == null;
+
+/** Mark as lost: the batch is Lost from that day, and its items go to the bin as Lost. */
+export async function markLost(b: StockBatch, on: string) {
+  const { error } = await supabase.from("stock_batches").update({ status: "lost", lost_on: on, lost_refund_yen: null, lost_refund_gbp: null, lost_refund_on: null })
+    .eq("id", b.id).in("status", ["pending", "shipped"]);
+  if (error) throw error;
+  const { error: e2 } = await supabase.from("stock_items").update({ status: "lost", exit_reason: "lost", exit_date: on })
+    .eq("batch_id", b.id).in("status", ["paid", "in_transit"]);
+  if (e2) throw e2;
+}
+
+/** Turned up: the batch and its lost items go back to In transit (Shipped), and any refund is undone. */
+export async function turnedUp(b: StockBatch) {
+  const { error } = await supabase.from("stock_batches").update({ status: "shipped", lost_on: null, lost_refund_yen: null, lost_refund_gbp: null, lost_refund_on: null })
+    .eq("id", b.id).eq("status", "lost");
+  if (error) throw error;
+  const { error: e2 } = await supabase.from("stock_items").update({ status: "in_transit", exit_reason: null, exit_date: null })
+    .eq("batch_id", b.id).eq("status", "lost");
+  if (e2) throw e2;
+}
+
+/** Everything the batch cost in the site's currency: its orders (with Neokyo's ¥350), warehouse shipping bills and the batch shipping. */
+export function batchYen(b: StockBatch, data: StockData) {
+  const its = data.items.filter((i) => i.batch_id === b.id && i.status !== "refunded");
+  const orders = new Set(its.map((i) => i.order_ref ?? i.id));
+  const wh = data.payments.filter((p) => p.ship_order && orders.has(p.ship_order)).reduce((a, p) => a + (p.yen ?? 0), 0);
+  return its.reduce((a, i) => a + pieceYen(i, data), 0) + wh + (b.shipping_yen ?? 0);
+}
+
+/**
+ * A lost batch's refund. Imported: yen into the wallet, worth that share of what the batch cost (all its £ over all its ¥),
+ * so a full refund is exactly no loss. Wholesale: £ back as typed. 0 = No refund. Closes the claim.
+ */
+export async function saveLostRefund(b: StockBatch, data: StockData, amount: number) {
+  const imported = sourceOf(b, data).kind === "imported", total = batchTotals(b, data).total, y = batchYen(b, data);
+  const gbpv = !imported ? round2(amount) : amount <= 0 ? 0 : round2(Math.min(total, y ? total * amount / y : amount / YEN_PER_GBP));
+  const { error } = await supabase.from("stock_batches").update({ lost_refund_yen: imported ? Math.round(amount) : 0, lost_refund_gbp: gbpv, lost_refund_on: todayIso() })
+    .eq("id", b.id).eq("status", "lost");
+  if (error) throw error;
 }
 
 /** The date a batch's current status started (for the Since column). */
@@ -654,6 +709,7 @@ export interface ShipForm {
   shipping_paid: number | null;
   shipping_non_gbp_fee: number | null;
   shipping_purchase_fee: number | null;
+  shipping_yen?: number | null;
   tracking: string;
 }
 
@@ -663,6 +719,7 @@ export async function shipBatch(b: StockBatch, f: ShipForm, reopen = true): Prom
   const { error } = await supabase.from("stock_batches").update({
     status: "shipped", shipped_on: f.shipped_on, carrier: blank(f.carrier), tracking: blank(f.tracking),
     shipping_paid: f.shipping_paid, shipping_non_gbp_fee: f.shipping_non_gbp_fee, shipping_purchase_fee: f.shipping_purchase_fee,
+    shipping_yen: f.shipping_yen ?? null,
   }).eq("id", b.id).in("status", ["collecting", "pending"]);
   if (error) throw error;
   const { error: itemsErr } = await supabase.from("stock_items").update({ status: "in_transit" }).eq("batch_id", b.id).eq("status", "paid");

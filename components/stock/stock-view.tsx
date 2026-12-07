@@ -13,7 +13,7 @@ import { HowPill } from "./sold";
 import { SettingsDialog } from "./settings";
 import { ListingDialog } from "./generate";
 import { AddStockDialog } from "./add-stock-dialog";
-import { BatchList, BatchPanel, ShipDialog, ArriveDialog, CheckDialog, batchAction } from "./batches";
+import { BatchList, BatchPanel, ShipDialog, ArriveDialog, CheckDialog, LostRefundDialog, batchAction } from "./batches";
 import { ItemPanel } from "./item-panel";
 import { PhotoFolderDialog, PhotoInbox } from "./photos";
 import { photoFolder, FolderState } from "@/lib/photos";
@@ -108,9 +108,10 @@ export function StockView() {
     if (f.state === "ok") setInboxDir(f.dir); else setFolderAsk(f);
   };
   // The batch's next step: Ship, Arrived or Check.
+  const [lostRefund, setLostRefund] = useState<string | null>(null);
   const batchStep = (b: StockBatch) => {
     const a = batchAction(b);
-    if (a === "Ship") setShipping(b.id); else if (a === "Arrived") setArriving(b.id); else if (a === "Check") setChecking(b.id);
+    if (a === "Refund") setLostRefund(b.id); else if (a === "Ship") setShipping(b.id); else if (a === "Arrived") setArriving(b.id); else if (a === "Check") setChecking(b.id);
   };
   const findRef = useRef<HTMLInputElement>(null);
 
@@ -303,8 +304,12 @@ export function StockView() {
 
       {data && shipping && (() => {
         const b = data.batches.find((x) => x.id === shipping);
-        return b ? <ShipDialog batch={b} reopen={sourceOf(b, data).kind === "imported"} onClose={() => setShipping(null)}
+        return b ? <ShipDialog batch={b} reopen={sourceOf(b, data).kind === "imported"} currency={sourceOf(b, data).kind === "imported" ? sourceOf(b, data).currency : undefined} onClose={() => setShipping(null)}
           onShipped={(next) => { setShipping(null); setToast(next ? `${b.proxy} ${b.number} shipped. ${b.proxy} ${next} is collecting` : `${b.proxy} ${b.number} shipped`); refresh(); }} /> : null;
+      })()}
+      {lostRefund && data && (() => {
+        const b = data.batches.find((x) => x.id === lostRefund);
+        return b ? <LostRefundDialog batch={b} data={data} onClose={() => setLostRefund(null)} onSaved={(msg) => { setLostRefund(null); setToast(msg); refresh(); }} /> : null;
       })()}
 
       {data && arriving && (() => {

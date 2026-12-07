@@ -58,6 +58,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const [removing, setRemoving] = useState(false);
   const removable = ["prep", "photos", "generate", "upload", "live", "taken_down"].includes(item.status);
   const gone = REMOVED.includes(item.status) && item.status !== "refunded";
+  // Lost items come back with the batch (⋯ → Turned up), not one by one
+  const restorable = gone && item.status !== "lost";
   const trash = removable ? <button className={s.ib} onClick={() => setRemoving(true)} aria-label="Remove" title="Remove"><Trash2 className="w-4 h-4" /></button> : null;
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
@@ -313,7 +315,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           </div>
         )}
         {(item.status === "prep" || item.status === "taken_down") && <div className={s.foot}>{trash}</div>}
-        {gone && (
+        {restorable && (
           <div className={s.foot}>
             <button className={s.btn} style={{ flex: 1 }} disabled={busy}
               onClick={async () => { setBusy(true); try { const to = await restoreItem(item); onChanged(`Restored to ${to}`); onClose(); } catch (e: any) { onChanged(e?.message || "Couldn't save it."); } setBusy(false); }}>Restore</button>
