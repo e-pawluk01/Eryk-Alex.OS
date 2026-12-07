@@ -4,13 +4,14 @@
 // Prep (job ticks + measuring form) and Photos. Tabs: Overview, Photos, Details (+ history).
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal } from "lucide-react";
+import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal, EyeOff } from "lucide-react";
 import { OrderRefundedDialog } from "./batches";
+import { SaleDialog, HowPill } from "./sold";
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -43,6 +44,11 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   // Live: the "what changed?" pop-up for a stage, and a tapped platform pill.
   const isLive = item.status === "live" || item.status === "taken_down";
   const [stagePop, setStagePop] = useState<Stage | null>(null);
+  // Sold (mockup): Sale on a Live item opens Record a sale; a sold item shows its sale and can be Returned.
+  const [selling, setSelling] = useState(false);
+  const sale = item.status === "sold" ? data.sales.find((x) => x.item_id === item.id) : undefined;
+  const pname = (id: string | null) => data.platforms.find((x) => x.id === id)?.name ?? "";
+  const stillUp = item.status === "sold" ? data.up.filter((u) => u.item_id === item.id) : [];
   const [pillPop, setPillPop] = useState<string | null>(null);
   const [shipPop, setShipPop] = useState(false);
   // ⋯ → Order refunded (mockup v49–51): this item's order, a bundle all at once
@@ -87,7 +93,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
 
   // The headline: an order shows its rough price so far (paid + its two bank fees), marked "~".
   const rough = (item.paid ?? 0) + (item.non_gbp_fee ?? 0) + (item.purchase_fee ?? 0);
-  const headline = isOrder && (item.paid != null || item.non_gbp_fee != null || item.purchase_fee != null)
+  const headline = sale ? <span className={s.hl}><b>{gbp(sale.sold_price)}</b> sold</span>
+    : isOrder && (item.paid != null || item.non_gbp_fee != null || item.purchase_fee != null)
     ? <span className={s.hl}><b className={s.muted}>{item.item_cost != null ? gbp(item.item_cost) : "~" + gbp(rough)}</b></span>
     : null;
 
@@ -138,7 +145,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         <div className={s.sbody}>
           <div className={s.ptop}><span className={s.pname}>{item.name}<PiecePill item={item} /></span>{headline}</div>
           <div className={s.liverow}>
-            {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} /> : <StatusChip status={item.status} />}
+            {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} />
+              : sale ? <><span className={s.stl}>Sold:</span>{sale.platform_id && <span className={cx(s.pchip, s.on)} style={{ cursor: "default" }}>{pname(sale.platform_id)}</span>}<HowPill how={sale.how_sold} bundle={sale.bundle_code} /></>
+              : <StatusChip status={item.status} />}
             {isOrder && batch && <BatchTag batch={batch} data={data} />}
           </div>
           <div className={s.ptabs} role="tablist">
@@ -156,6 +165,33 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                 </div>
               )}
               {isLive && <LiveOverview item={item} data={data} onStage={setStagePop} />}
+              {sale && (() => {
+                const reached = stageReached(item.stage), h = howSold(item, sale.sold_price);
+                return (
+                  <div className={s.ov} style={{ gap: 14 }}>
+                    <div className={s.tbar} aria-label={`Sold at ${item.stage ? STAGE_NAME[item.stage] : "the start"}`}>
+                      <div className={cx(s.track, s.grad)}>
+                        <span className={s.rest} style={{ width: `${100 - reached * 25}%` }} />
+                        {[25, 50, 75].map((x) => <span key={x} className={s.cut} style={{ left: `${x}%` }} />)}
+                      </div>
+                    </div>
+                    {h.pct != null && <div className={s.irow}><Tag className="w-4 h-4" /><span>{h.pct}% of listed</span></div>}
+                    <div className={s.irow}><Calendar className="w-4 h-4" /><span>{dateLabel(sale.sold_on)}</span></div>
+                    {stillUp.length > 0 && (
+                      <div className={s.irow} title="Take down elsewhere"><EyeOff className="w-4 h-4" />
+                        <div className={s.cbrow}>
+                          {stillUp.map((u) => (
+                            <button key={u.id} className={s.tick} aria-pressed={false} aria-label={`Taken down from ${pname(u.platform_id)}`} disabled={busy}
+                              onClick={async () => { setBusy(true); try { await soldTakenDown(item, u.platform_id, data); onChanged(`Taken down from ${pname(u.platform_id)}`); } catch (e: any) { onChanged(e?.message || "Couldn't save it."); } setBusy(false); }}>
+                              {pname(u.platform_id)}<span className={s.box} />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {item.status === "upload" && (
                 <div className={s.ov} style={{ gap: 14 }}>
                   <div className={s.lrow}><span className={s.lbl}>Uploaded to</span></div>
@@ -201,6 +237,13 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                 row("Purchase fee", item.purchase_fee != null ? gbp(item.purchase_fee) : null, isOrder && "purchase_fee"),
                 (() => { const w = shipShare(item, data); return w.gbp ? row("Warehouse shipping", (w.est ? "~" : "") + gbp(w.gbp)) : null; })(),
               ])}
+              {sale && group("Sale", [
+                row("Sold for", gbp(sale.sold_price)),
+                row("How it sold", sale.bundle_code ? `Bundle ${sale.bundle_code} · ${sale.how_sold ?? ""}` : (() => { const h = howSold(item, sale.sold_price); return `${sale.how_sold ?? h.label}${h.pct != null ? ` · ${h.pct}% of listed` : ""}`; })()),
+                row("Platform", pname(sale.platform_id)),
+                row("Fees", gbp(sale.fees ?? 0)), row("Shipping", gbp(sale.shipping ?? 0)),
+                item.item_cost != null ? row("Profit", gbp(sale.sold_price - item.item_cost - (sale.fees ?? 0) - (sale.shipping ?? 0))) : null,
+              ])}
               {group("Dates", [row("Added", item.date_added ? dateLabel(item.date_added) : null)])}
               {group("Item", [
                 row("Name", item.name, "name"), row("Category", category, "category_id"), row("Brand", item.brand, "brand"),
@@ -244,7 +287,13 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           </div>
         )}
         {item.status === "live" && (
-          <div className={s.foot}><LiveFoot item={item} busy={busy} onStage={setStagePop} onChanged={onChanged} /></div>
+          <div className={s.foot}><LiveFoot item={item} busy={busy} onStage={setStagePop} onChanged={onChanged} /><button className={s.btnw} style={{ flex: "0 1 160px" }} disabled={busy} onClick={() => setSelling(true)}>Sale</button></div>
+        )}
+        {sale && (
+          <div className={s.foot}>
+            <button className={s.btn} style={{ flex: 1 }} disabled={busy}
+              onClick={async () => { setBusy(true); try { await returnSale(item, data); onChanged("Sale undone. Back to Upload to relist"); } catch (e: any) { onChanged(e?.message || "Couldn't save it."); } setBusy(false); }}>Returned</button>
+          </div>
         )}
         {item.status === "upload" && (
           <div className={s.foot} style={{ justifyContent: "flex-end" }}>
@@ -277,6 +326,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
+      {selling && <SaleDialog item={item} data={data} onClose={() => setSelling(false)} onSaved={(m) => { setSelling(false); onChanged(m); }} />}
       {refunding && item.order_ref && <OrderRefundedDialog order={item.order_ref} data={data} onClose={() => setRefunding(false)} onSaved={(m) => { setRefunding(false); onChanged(m); }} />}
       {shipPop && <ShippingDialog item={item} data={data} onClose={() => setShipPop(false)} onSaved={(m) => { setShipPop(false); onChanged(m); }} />}
       {stagePop && <StageDialog item={item} stage={stagePop} onClose={() => setStagePop(null)} onSaved={(m) => { setStagePop(null); onChanged(m); }} />}
