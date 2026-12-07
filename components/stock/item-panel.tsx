@@ -95,7 +95,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const rough = (item.paid ?? 0) + (item.non_gbp_fee ?? 0) + (item.purchase_fee ?? 0);
   const headline = sale ? <span className={s.hl}><b>{gbp(sale.sold_price)}</b> sold</span>
     : isOrder && (item.paid != null || item.non_gbp_fee != null || item.purchase_fee != null)
-    ? <span className={s.hl}><b className={s.muted}>{item.item_cost != null ? gbp(item.item_cost) : "~" + gbp(rough)}</b></span>
+    ? <span className={s.hl}><b className={s.muted}>{item.item_cost != null ? gbp(item.item_cost) : (item.source === "wholesale" ? "" : "~") + gbp(rough)}</b></span>
     : null;
 
   // A Details row. With `edit`, a very faint pencil follows the value (Eryk, 25 Nov) and the row shows even when empty.
@@ -234,7 +234,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                 // What was paid can be corrected until the check sets the final cost from it.
                 row("Paid", item.paid != null ? gbp(item.paid) : null, isOrder && "paid"),
                 row("Non-GBP fee", item.non_gbp_fee != null ? gbp(item.non_gbp_fee) : null, isOrder && "non_gbp_fee"),
-                row("Purchase fee", item.purchase_fee != null ? gbp(item.purchase_fee) : null, isOrder && "purchase_fee"),
+                row(item.source === "wholesale" ? "Checkout fee" : "Purchase fee", item.purchase_fee != null ? gbp(item.purchase_fee) : null, isOrder && "purchase_fee"),
                 (() => { const w = shipShare(item, data); return w.gbp ? row("Warehouse shipping", (w.est ? "~" : "") + gbp(w.gbp)) : null; })(),
               ])}
               {sale && group("Sale", [

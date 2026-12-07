@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, ChevronDown, Check, Wind, Scissors, Ruler } from "lucide-react";
-import { addItem, addOrder, addWholesale, StockData, StockBatch, Source, StockSource, NEOKYO_ORDER_FEE } from "@/lib/stock";
+import { addItem, addOrder, addWholesale, applyCheckoutFees, StockData, StockBatch, Source, StockSource, NEOKYO_ORDER_FEE } from "@/lib/stock";
 import { PaidByPick, walletPay } from "./wallet";
 import s from "./stock.module.css";
 
@@ -22,11 +22,11 @@ const NEEDS = [
 
 type Form = {
   name: string; brand: string; category_id: string | null;
-  site_yen: string; pieces: string; bought_on: string; link: string; item_cost: string;
+  site_yen: string; pieces: string; bought_on: string; link: string; item_cost: string; ckfee: string;
   needs: { steam: boolean; repair: boolean; measure: boolean };
 };
 const EMPTY: Form = {
-  name: "", brand: "", category_id: null, site_yen: "", pieces: "1", bought_on: "", link: "", item_cost: "",
+  name: "", brand: "", category_id: null, site_yen: "", pieces: "1", bought_on: "", link: "", item_cost: "", ckfee: "",
   needs: { steam: false, repair: false, measure: true }, // Measure ticked by default (Eryk, 26 Nov)
 };
 /** "£6.58", "6.58" or "" → 6.58 / null */
@@ -53,6 +53,8 @@ export function AddStockDialog({ data, onClose, onAdded }: {
   // After Add: just a confirmation, no code (Eryk, 27 Nov), and the batch it went into (imported only).
   const [added, setAdded] = useState<{ batch: StockBatch | null } | null>(null);
   // Imported: "Add another" keeps the next order on the same bank payment (of the same source).
+  // Wholesale (Eryk, 4 Dec; mockup v54): the checkout fees of the bundles added in one go, split again after each one.
+  const [ckRun, setCkRun] = useState<string[]>([]);
   const [payment, setPayment] = useState<{ id: string; source: string; kind: "card" | "wallet" } | null>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [more, setMore] = useState(false);
@@ -136,11 +138,14 @@ export function AddStockDialog({ data, onClose, onAdded }: {
         batch = r.batch;
       } else if (src === "wholesale" && source) {
         batch = (await addWholesale({ ...order, price: yen! }, source)).batch;
+        const run = [...ckRun, batch.id], fee = money(f.ckfee);
+        if (fee != null && fee > 0) await applyCheckoutFees(run, fee);
+        setCkRun(another ? run : []);
       } else {
         await addItem({ source: src, name: f.name, brand: f.brand, category_id: f.category_id, bought_on: f.bought_on, item_cost: money(f.item_cost), needs: f.needs });
       }
       onAdded(another);
-      if (another) { setF(EMPTY); setWhIncluded(true); scrollRef.current?.scrollTo({ top: 0 }); }
+      if (another) { setF({ ...EMPTY, ckfee: src === "wholesale" ? f.ckfee : "" }); setWhIncluded(true); scrollRef.current?.scrollTo({ top: 0 }); }
       else setAdded({ batch });
     } catch (e: any) {
       setError(e?.message || "Couldn't add it.");
@@ -261,6 +266,8 @@ export function AddStockDialog({ data, onClose, onAdded }: {
         </label>
         {field("Link", "link", live)}
       </div>
+      {/* One total for the whole checkout; Add another keeps it (mockup v54). */}
+      <div className={s.g2}>{field("Checkout fees £", "ckfee", live, "decimal")}<span /></div>
     </>
   ) : which === "online" ? (
     <>
@@ -282,7 +289,7 @@ export function AddStockDialog({ data, onClose, onAdded }: {
       {SOURCES.map((o) => (
         <button key={o.key} role="radio" aria-checked={src === o.key} tabIndex={live ? undefined : -1}
           className={src === o.key ? s.on : undefined}
-          onClick={live ? () => { setSrc(o.key); setError(null); setOpenDd(null); set("bought_on", ""); } : undefined}>
+          onClick={live ? () => { setSrc(o.key); setCkRun([]); setError(null); setOpenDd(null); set("bought_on", ""); } : undefined}>
           {o.label}
         </button>
       ))}

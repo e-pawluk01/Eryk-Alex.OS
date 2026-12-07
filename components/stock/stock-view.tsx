@@ -72,7 +72,7 @@ function priceOf(it: StockItem, data: StockData): string | null {
     if (it.item_cost != null) return gbp(it.item_cost);
     const x = itemShare(it, data);
     if (!x.est && it.paid == null && it.non_gbp_fee == null && it.purchase_fee == null) return null;
-    return "~" + gbp(x.paid + x.nonGbp + x.purchase);
+    return (it.source === "wholesale" ? "" : "~") + gbp(x.paid + x.nonGbp + x.purchase); // Fleek's prices are final (Eryk, 4 Dec)
   }
   if (["live", "taken_down"].includes(it.status) && it.current_price != null) return gbp(it.current_price);
   if (it.status === "sold") { const x = data.sales.find((y) => y.item_id === it.id); return x ? gbp(x.sold_price) : null; }
