@@ -3,18 +3,18 @@
 // Small pieces the Stock tab's list, panels and pop-ups share (copied from the mockup).
 import { X, Check } from "lucide-react";
 import { createPortal } from "react-dom";
-import { StockBatch, StockData, StockItem, STATUS_COLOUR, STATUS_LABEL, EXITS, batchColour, sourceOf } from "@/lib/stock";
+import { StockBatch, StockData, StockItem, STATUS_COLOUR, STATUS_LABEL, EXITS, batchColour, exitLabel, exitColour, sourceOf } from "@/lib/stock";
 import s from "./stock.module.css";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 export const cvar = (c: string) => ({ "--c": c }) as React.CSSProperties;
 
-export function StatusChip({ status }: { status: StockItem["status"] }) {
+export function StatusChip({ status, item }: { status: StockItem["status"]; item?: StockItem }) {
   // Refunded: the app's red chip, as Lost and Failed (Eryk, 27 Nov)
   if (status === "refunded") return <span className={cx(s.chip, s.bad)}>{STATUS_LABEL.refunded}</span>;
   const solid = status === "paid";
   const hollow = EXITS.includes(status) && status !== "sold";
-  return <span className={cx(s.chip, solid && s.solid, hollow && s.hollow)} style={cvar(STATUS_COLOUR[status])}>{STATUS_LABEL[status]}</span>;
+  return <span className={cx(s.chip, solid && s.solid, hollow && s.hollow)} style={cvar(item ? exitColour(item) : STATUS_COLOUR[status])}>{item ? exitLabel(item) : STATUS_LABEL[status]}</span>;
 }
 
 /** A bundle piece's place in its order, e.g. "2 of 3" (Eryk, 27 Nov). Nothing for a single item. */

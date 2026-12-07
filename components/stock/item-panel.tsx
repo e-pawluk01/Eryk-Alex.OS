@@ -4,14 +4,14 @@
 // Prep (job ticks + measuring form) and Photos. Tabs: Overview, Photos, Details (+ history).
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal, EyeOff } from "lucide-react";
+import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal, EyeOff, Trash2 } from "lucide-react";
 import { OrderRefundedDialog } from "./batches";
 import { SaleDialog, HowPill } from "./sold";
 import { photoFolder, itemPhotos } from "@/lib/photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -54,6 +54,11 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   // ⋯ → Order refunded (mockup v49–51): this item's order, a bundle all at once
   const [menu, setMenu] = useState(false);
   const [refunding, setRefunding] = useState(false);
+  // Remove from stock (mockup v56): the bin in the foot of an in-stock item; Restore on a removed one.
+  const [removing, setRemoving] = useState(false);
+  const removable = ["prep", "photos", "generate", "upload", "live", "taken_down"].includes(item.status);
+  const gone = REMOVED.includes(item.status) && item.status !== "refunded";
+  const trash = removable ? <button className={s.ib} onClick={() => setRemoving(true)} aria-label="Remove" title="Remove"><Trash2 className="w-4 h-4" /></button> : null;
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
   const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string }>({ pf: new Set(), listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
@@ -93,7 +98,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
 
   // The headline: an order shows its rough price so far (paid + its two bank fees), marked "~".
   const rough = (item.paid ?? 0) + (item.non_gbp_fee ?? 0) + (item.purchase_fee ?? 0);
+  const loss = gone ? lossOf(item) : 0;
   const headline = sale ? <span className={s.hl}><b>{gbp(sale.sold_price)}</b> sold</span>
+    : loss > 0 ? <span className={s.hl} style={{ color: "#fca5a5" }}><b style={{ color: "#fca5a5" }}>−{gbp(loss)}</b> loss</span>
     : isOrder && (item.paid != null || item.non_gbp_fee != null || item.purchase_fee != null)
     ? <span className={s.hl}><b className={s.muted}>{item.item_cost != null ? gbp(item.item_cost) : (item.source === "wholesale" ? "" : "~") + gbp(rough)}</b></span>
     : null;
@@ -147,7 +154,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           <div className={s.liverow}>
             {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} />
               : sale ? <><span className={s.stl}>Sold:</span>{sale.platform_id && <span className={cx(s.pchip, s.on)} style={{ cursor: "default" }}>{pname(sale.platform_id)}</span>}<HowPill how={sale.how_sold} bundle={sale.bundle_code} /></>
-              : <StatusChip status={item.status} />}
+              : <StatusChip status={item.status} item={gone ? item : undefined} />}
             {isOrder && batch && <BatchTag batch={batch} data={data} />}
           </div>
           <div className={s.ptabs} role="tablist">
@@ -279,17 +286,19 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           </div>
         )}
         {item.status === "photos" && onOpenInbox && (
-          <div className={s.foot} style={{ justifyContent: "flex-end" }}>
+          <div className={s.foot}>
+            {trash}<span style={{ flex: 1 }} />
             <button className={s.ib} onClick={onOpenInbox} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
           </div>
         )}
         {gen && gen.state !== "generating" && onGenerate && (
-          <div className={s.foot} style={{ justifyContent: "flex-end" }}>
+          <div className={s.foot}>
+            {trash}<span style={{ flex: 1 }} />
             <button className={s.btn} style={{ flex: "0 1 200px" }} onClick={() => onGenerate(gen.state === "failed")}>{gen.state === "failed" ? "Regenerate" : "Generate"}</button>
           </div>
         )}
         {item.status === "live" && (
-          <div className={s.foot}><LiveFoot item={item} busy={busy} onStage={setStagePop} onChanged={onChanged} /><button className={s.btnw} style={{ flex: "0 1 160px" }} disabled={busy} onClick={() => setSelling(true)}>Sale</button></div>
+          <div className={s.foot}>{trash}<LiveFoot item={item} busy={busy} onStage={setStagePop} onChanged={onChanged} /><button className={s.btnw} style={{ flex: "0 1 160px" }} disabled={busy} onClick={() => setSelling(true)}>Sale</button></div>
         )}
         {sale && (
           <div className={s.foot}>
@@ -298,8 +307,16 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           </div>
         )}
         {item.status === "upload" && (
-          <div className={s.foot} style={{ justifyContent: "flex-end" }}>
+          <div className={s.foot}>
+            {trash}<span style={{ flex: 1 }} />
             <button className={s.btn} style={{ flex: "0 1 200px" }} disabled={!upReady || busy} onClick={uploaded}>Uploaded</button>
+          </div>
+        )}
+        {(item.status === "prep" || item.status === "taken_down") && <div className={s.foot}>{trash}</div>}
+        {gone && (
+          <div className={s.foot}>
+            <button className={s.btn} style={{ flex: 1 }} disabled={busy}
+              onClick={async () => { setBusy(true); try { const to = await restoreItem(item); onChanged(`Restored to ${to}`); onClose(); } catch (e: any) { onChanged(e?.message || "Couldn't save it."); } setBusy(false); }}>Restore</button>
           </div>
         )}
         {item.status === "to_check" && (
@@ -323,6 +340,19 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
             setPop(null);
             try { await sendInvoice(item.id); setSent({ cost, to: by }); onChanged(); }
             catch (e: any) { onChanged(`Kept by ${by}. Invoice not sent: ${e?.message}`); }
+          } catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
+          finally { setBusy(false); }
+        }} />}
+      {removing && <RemoveDialog item={item} busy={busy} onClose={() => setRemoving(false)}
+        onSave={async (how, why, by) => {
+          setBusy(true);
+          try {
+            await removeItem(item, how, why, by);
+            setRemoving(false);
+            if (how === "kept") {
+              try { await sendInvoice(item.id); setSent({ cost: item.item_cost ?? 0, to: by! }); onChanged(); }
+              catch (e: any) { onChanged(`Kept by ${by}. Invoice not sent: ${e?.message}`); }
+            } else { onChanged(how === "deleted" ? "Deleted. It’s in the bin" : "Given away. It’s in the bin"); onClose(); }
           } catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
           finally { setBusy(false); }
         }} />}
@@ -362,6 +392,44 @@ function ReadyDialog({ item, busy, onClose, onSave }: { item: StockItem; busy: b
 }
 
 /** Kept (mockup 'kept'): who kept it. */
+/** Remove from stock (mockup v56): Deleted, Given away or Kept (Eryk or Alex: the invoice goes to them), and an optional Why. */
+function RemoveDialog({ item, busy, onClose, onSave }: { item: StockItem; busy: boolean; onClose: () => void; onSave: (how: "deleted" | "given_away" | "kept", why: string, by?: "Eryk" | "Alex") => void }) {
+  const [how, setHow] = useState<"deleted" | "given_away" | "kept" | null>(null);
+  const [by, setBy] = useState<"Eryk" | "Alex" | null>(null);
+  const [why, setWhy] = useState("");
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); onClose(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  const ok = !!how && (how !== "kept" || !!by);
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Remove from stock">
+        <ModalHead title="Remove from stock" onClose={onClose} />
+        <ItemHead item={item} />
+        <div className={s.cbrow} role="radiogroup" aria-label="Reason">
+          {([["deleted", "Deleted"], ["given_away", "Given away"], ["kept", "Kept"]] as const).map(([v, t]) => (
+            <button key={v} type="button" role="radio" aria-checked={how === v} aria-pressed={how === v} className={s.tick} onClick={() => setHow(v)}>{t}<span className={s.box} /></button>
+          ))}
+        </div>
+        {how === "kept" && (
+          // who kept it gets the invoice (Eryk, 7 Dec); the same picker as the check
+          <div className={cx(s.jobs, s.jobsSm)} role="radiogroup" aria-label="Kept by">
+            {(["Eryk", "Alex"] as const).map((w) => (
+              <button key={w} type="button" role="radio" aria-checked={by === w} aria-pressed={by === w} className={s.tick} onClick={() => setBy(w)}>{w}<span className={s.box} /></button>
+            ))}
+          </div>
+        )}
+        <label className={s.fi}><span>Reason</span><input className={s.inp} aria-label="Reason" value={why} onChange={(e) => setWhy(e.target.value)} /></label>
+        <button className={s.btnw} disabled={!ok || busy} onClick={() => onSave(how!, why, by ?? undefined)}>Save</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function KeptDialog({ item, busy, onClose, onPick }: { item: StockItem; busy: boolean; onClose: () => void; onPick: (by: "Eryk" | "Alex") => void }) {
   return createPortal(
     <div className={s.root}>

@@ -49,7 +49,7 @@
 .empty { padding: 28px; text-align: center; color: var(--dim); font-size: 14px; }
 .chip { display: inline-flex; align-items: center; font-size: 11px; padding: 3px 9px; border-radius: 999px; white-space: nowrap; background: color-mix(in srgb, var(--c) 22%, transparent); color: color-mix(in srgb, var(--c) 55%, #fff); }
 .chip.solid { background: color-mix(in srgb, var(--c) 45%, transparent); color: #fff; }
-.chip.hollow { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, transparent); color: var(--muted); }
+.chip.hollow { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 70%, transparent); color: color-mix(in srgb, var(--c) 60%, #fff); }
 
 @media (max-width: 720px) {
   .filterrow { flex-direction: column; gap: 8px; }
