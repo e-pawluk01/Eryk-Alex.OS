@@ -139,6 +139,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
             {/* Generate: Generating… / Failed in the header (Eryk, 30 Nov) */}
             {/* Warehouse shipping still to type (Alex, 3 Dec): the pill opens the bill */}
             {item.wh_ship_due && item.status === "paid" && <button className={cx(s.chip, s.warn)} style={{ marginLeft: 10, border: 0, cursor: "pointer" }} onClick={() => setShipPop(true)}>Shipping due</button>}
+            {/* Sold but still live elsewhere (Eryk, 8 Dec; mockup v63): the pill until each platform is ticked off */}
+            {stillUp.length > 0 && <span className={cx(s.chip, s.warn)} style={{ marginLeft: 10 }}>To take down</span>}
             {gen?.state === "generating" && <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 10 } as React.CSSProperties} role="status">Generating…</span>}
             {gen?.state === "failed" && <span className={cx(s.chip, s.bad)} style={{ marginLeft: 10 }} title={`${gen.failed.join(", ")} didn't generate`}>Failed</span>}
             <span style={{ flex: 1 }} />
