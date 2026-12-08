@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
-  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek } from "@/lib/stock";
+  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek, batchArchived } from "@/lib/stock";
 import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
@@ -56,7 +56,7 @@ export function BatchList({ data, onOpen, onAction }: {
     <>
       {/* a lost batch stays here until its claim is closed */}
       {section("Batches", newestFirst.filter((b) => ACTIVE.includes(b.status) || claimOpen(b)))}
-      {section("Previous", newestFirst.filter((b) => !ACTIVE.includes(b.status) && !claimOpen(b)), "Return")}
+      {section("Previous", newestFirst.filter((b) => !ACTIVE.includes(b.status) && !claimOpen(b) && !batchArchived(b, data)), "Return")}
     </>
   );
 }

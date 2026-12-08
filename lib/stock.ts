@@ -736,6 +736,23 @@ export async function refundFleek(b: StockBatch, data: StockData, amount: number
   return "part";
 }
 
+/**
+ * When a batch finished (Eryk, 8 Dec): every item has left stock (the last exit), a lost batch once its claim is closed,
+ * or a refunded Fleek batch. null while anything is still in stock or a claim is open.
+ */
+export function batchFinished(b: StockBatch, data: StockData): string | null {
+  if (b.status === "lost") return claimOpen(b) ? null : b.lost_refund_on ?? b.lost_on;
+  if (b.status === "refunded") return b.refund_on;
+  if (b.status !== "checked") return null;
+  const its = data.items.filter((i) => i.batch_id === b.id);
+  if (!its.length || !its.every((i) => EXITS.includes(i.status))) return null;
+  return its.map((i) => i.exit_date ?? "").sort().pop() || null;
+}
+
+/** Archived on the 1st (Eryk, 8 Dec): finished in an earlier month. Still in the database, just not listed. */
+export const thisMonth = (d: string | null | undefined) => !!d && d.slice(0, 7) === new Date().toLocaleDateString("en-CA").slice(0, 7);
+export const batchArchived = (b: StockBatch, data: StockData) => { const f = batchFinished(b, data); return !!f && !thisMonth(f); };
+
 /** The date a batch's current status started (for the Since column). */
 export const batchSince = (b: StockBatch) =>
   (b.status === "lost" ? b.lost_on : b.status === "refunded" ? b.refund_on : ["collecting", "pending"].includes(b.status) ? b.started_on : b.status === "shipped" ? b.shipped_on : b.arrived_on) ?? b.started_on;

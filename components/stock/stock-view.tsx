@@ -6,7 +6,7 @@ import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench, X, 
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare, REMOVED, whyOf, lossOf, exitLabel,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare, REMOVED, whyOf, lossOf, exitLabel, thisMonth,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { HowPill } from "./sold";
@@ -179,12 +179,12 @@ export function StockView() {
   const inGroup = (it: StockItem, g: (typeof GROUPS)[number]) => (g.statuses as readonly string[]).includes(it.status);
   // Sold resets on the 1st (Eryk, 8 Dec; mockup v61–62): this month's sales; earlier months are archived, still searchable.
   const soldOn = (it: StockItem) => data?.sales.find((x) => x.item_id === it.id)?.sold_on;
-  const thisMonth = new Date().toLocaleDateString("en-CA").slice(0, 7);
-  const recentSale = (it: StockItem) => { const d = soldOn(it); return !d || d.slice(0, 7) === thisMonth; };
+  const recentSale = (it: StockItem) => { const d = soldOn(it); return !d || thisMonth(d); };
   // Sold but still live elsewhere: needs attention (gold streak, To take down in its pop-up)
   const toTakeDown = (it: StockItem) => it.status === "sold" && !!data?.up.some((u) => u.item_id === it.id);
 
-  const recentExit = (it: StockItem) => !it.exit_date || differenceInCalendarDays(new Date(), parseISO(it.exit_date)) <= 21;
+  // Removed resets on the 1st too (Eryk, 8 Dec): this month's exits
+  const recentExit = (it: StockItem) => !it.exit_date || thisMonth(it.exit_date);
   const binView = bin && !q.trim();
   const list = q.trim()
     ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
@@ -213,7 +213,6 @@ export function StockView() {
         </div>
       </div>
 
-      {binView && <div className={s.ctx}><p>Removed · last 21 days</p></div>}
 
       {filter === "Photos" && !q && !bin && data && (
         <div className={s.ctx}>
