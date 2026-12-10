@@ -247,7 +247,14 @@ export interface StockSale { id: string; item_id: string; sold_price: number; fe
 export interface StockListing { item_id: string; platform: string; title: string | null; description: string | null; failed: boolean }
 
 /** A selling platform (Vinted, Depop, eBay). */
-export interface StockPlatform { id: string; name: string }
+export interface StockPlatform { id: string; name: string; prompt: string | null; template: { format?: string } | null }
+
+/** Stage timings: days to sell to start with, and each step as a share of it (Settings → Selling). */
+export interface StageTimings { start_days: number; stage1: number; stage2: number; stage3: number; checkin: number; floor_check: number }
+export const DEFAULT_TIMINGS: StageTimings = { start_days: 28, stage1: 1, stage2: 0.5, stage3: 0.5, checkin: 1, floor_check: 2 };
+/** Price suggestions: how far each step drops the price from the listed price towards the floor (1 = the floor). */
+export interface PriceSuggestions { s2_interest: number; s2_none: number; s3_interest: number; s3_none: number }
+export const DEFAULT_SUGGESTIONS: PriceSuggestions = { s2_interest: 0.25, s2_none: 1 / 3, s3_interest: 0.5, s3_none: 1 };
 
 /** Where an item is up right now (one row per platform; a reupload is a new row). */
 export interface StockUp { id: string; item_id: string; platform_id: string; up_on: string }
@@ -261,7 +268,7 @@ export interface StockData {
   categories: StockCategory[];
   payments: StockPayment[];
   sales: StockSale[];
-  settings: { floorMarkup: number; conditions: string[]; walletStart: { yen: number; gbp: number | null }; sources: StockSource[]; startDays: number };
+  settings: { floorMarkup: number; conditions: string[]; walletStart: { yen: number; gbp: number | null }; sources: StockSource[]; startDays: number; timings: StageTimings; suggestions: PriceSuggestions; aiModel: string };
 }
 
 export async function loadStock(): Promise<StockData> {
@@ -270,11 +277,11 @@ export async function loadStock(): Promise<StockData> {
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
-    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start", "sources", "stage_timings"]),
+    supabase.from("stock_settings").select("key, value").in("key", ["floor_markup", "conditions", "neokyo_wallet_start", "sources", "stage_timings", "price_suggestions", "ai_model"]),
     supabase.from("stock_payments").select(PAYMENT_COLS).order("created_at"),
     supabase.from("stock_sales").select("id, item_id, sold_price, fees, shipping, platform_id, how_sold, bundle_id, sold_on, stock_bundles(code)").is("returned_on", null),
     supabase.from("stock_listings").select("item_id, title, description, failed, stock_platforms(name)"),
-    supabase.from("stock_platforms").select("id, name").eq("active", true).order("created_at"),
+    supabase.from("stock_platforms").select("id, name, prompt, template").eq("active", true).order("created_at"),
     supabase.from("stock_item_platforms").select("id, item_id, platform_id, up_on").is("down_on", null),
   ]);
   const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error || platforms.error || up.error;
@@ -299,8 +306,43 @@ export async function loadStock(): Promise<StockData> {
       walletStart: (settings.data?.find((r) => r.key === "neokyo_wallet_start")?.value as { yen: number; gbp: number | null }) ?? { yen: 0, gbp: null },
       sources: (settings.data?.find((r) => r.key === "sources")?.value as StockSource[]) ?? DEFAULT_SOURCES,
       startDays: Number((settings.data?.find((r) => r.key === "stage_timings")?.value as any)?.start_days ?? 28),
+      timings: { ...DEFAULT_TIMINGS, ...((settings.data?.find((r) => r.key === "stage_timings")?.value as Partial<StageTimings>) ?? {}) },
+      suggestions: { ...DEFAULT_SUGGESTIONS, ...((settings.data?.find((r) => r.key === "price_suggestions")?.value as Partial<PriceSuggestions>) ?? {}) },
+      aiModel: String(settings.data?.find((r) => r.key === "ai_model")?.value ?? "google/gemini-2.5-pro"),
     },
   };
+}
+
+/** Save one Stock settings value (AI model, floor markup, stage timings, price suggestions). */
+export async function saveSetting(key: string, value: unknown) {
+  const { error } = await supabase.from("stock_settings").upsert({ key, value, updated_at: new Date().toISOString() });
+  if (error) throw error;
+}
+
+/** A platform's prompt: the writing style, and the listing layout with its {placeholders}. Empty = the built-in one. */
+export async function savePlatformPrompt(id: string, style: string, format: string) {
+  const { error } = await supabase.from("stock_platforms").update({ prompt: style.trim() || null, template: format.trim() ? { format } : {} }).eq("id", id);
+  if (error) throw error;
+}
+
+/** Add a selling platform (or bring back one that was removed, with its prompt). */
+export async function addPlatform(name: string) {
+  const { data: had } = await supabase.from("stock_platforms").select("id").ilike("name", name).maybeSingle();
+  const { error } = had ? await supabase.from("stock_platforms").update({ active: true }).eq("id", had.id)
+    : await supabase.from("stock_platforms").insert({ name });
+  if (error) throw error;
+}
+
+/** Remove a selling platform: hidden, not deleted, so past sales keep their platform. */
+export async function removePlatform(id: string) {
+  const { error } = await supabase.from("stock_platforms").update({ active: false }).eq("id", id);
+  if (error) throw error;
+}
+
+/** A category's measurement list (Settings → Items). */
+export async function saveMeasurements(categoryId: string, list: string[]) {
+  const { error } = await supabase.from("stock_categories").update({ measurements: list }).eq("id", categoryId);
+  if (error) throw error;
 }
 
 /** Save the sources list (Stock settings → Buying). */
@@ -1012,9 +1054,9 @@ const dayNo = (iso: string) => Math.floor(Date.parse(`${iso.slice(0, 10)}T00:00:
  * paused, and the two price suggestions when Stage 2 or 3 is due (had interest / no interest), never below its floor.
  */
 export function liveInfo(it: StockItem, data: StockData) {
-  const t = timings(data.settings.startDays);
+  const tm = data.settings.timings, full = timings(data.settings.startDays).first, d = (k: number) => Math.round(full * k);
   const st = it.stage ?? "";
-  const wait = st === "" ? t.first : st === "3" || it.on_hold ? t.final : st === "floor" ? t.floor : t.gap;
+  const wait = d(st === "" ? tm.stage1 : st === "3" || it.on_hold ? tm.checkin : st === "floor" ? tm.floor_check : st === "1" ? tm.stage2 : tm.stage3);
   const today = dayNo(todayIso());
   const paused = it.paused_on ? today - dayNo(it.paused_on) : 0;
   const onStage = today - dayNo(it.stage_date ?? it.created_at) - paused;
@@ -1024,7 +1066,8 @@ export function liveInfo(it: StockItem, data: StockData) {
   let sugg: { interest: number; none: number } | null = null;
   if (dueIn <= 0 && !it.on_hold && (st === "1" || st === "2") && it.listed_price != null && floor != null) {
     const gap = Math.max(0, it.listed_price - floor), at = (k: number) => Math.max(Math.ceil(floor), Math.floor(it.listed_price! - gap * k));
-    sugg = st === "1" ? { interest: at(1 / 4), none: at(1 / 3) } : { interest: at(1 / 2), none: Math.ceil(floor) };
+    const ps = data.settings.suggestions;
+    sugg = st === "1" ? { interest: at(ps.s2_interest), none: at(ps.s2_none) } : { interest: at(ps.s3_interest), none: at(ps.s3_none) };
   }
   return { next, dueIn, onStage, paused, sugg };
 }

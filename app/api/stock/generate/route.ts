@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 // Server-only: writes listings past RLS with the service role, after checking who's asking.
 import { supabaseAdmin } from '@/lib/supabase-admin';
-import { generateDepopContent, generateVintedContent } from '@/lib/listing-ai';
-import { buildDepopText, buildVintedText } from '@/lib/listing-templates';
+import { generateDepopContent, generateVintedContent, generateGenericContent } from '@/lib/listing-ai';
+import { fillFormat, formatFor } from '@/lib/listing-templates';
 import { isListingModelId, LISTING_MODELS } from '@/lib/listing-models';
 
 // Generate (Eryk, 30 Nov; mockup v24–29): one item's listings, written by the AI from the photos ticked
@@ -14,7 +14,7 @@ import { isListingModelId, LISTING_MODELS } from '@/lib/listing-models';
 export const maxDuration = 300;
 
 const ALLOWED = ['erykpawluk@gmail.com', 'alexandra.ap.archive@gmail.com'];
-// Platforms the AI can write for today (lib/listing-ai.ts). Others (eBay) are left for later.
+// Platforms with a built-in writer (lib/listing-ai.ts). Any other platform is written once it has a prompt in Settings.
 const WRITERS = ['Vinted', 'Depop'] as const;
 
 export async function POST(request: Request) {
@@ -37,13 +37,13 @@ export async function POST(request: Request) {
   if (item.status !== 'generate') return NextResponse.json({ error: 'This item is not in Generate.' }, { status: 400 });
 
   const [{ data: cat }, { data: plats }, { data: modelRow }] = await Promise.all([
-    item.category_id ? db.from('stock_categories').select('name, sku_code').eq('id', item.category_id).single() : Promise.resolve({ data: null }),
-    db.from('stock_platforms').select('id, name').eq('active', true),
+    item.category_id ? db.from('stock_categories').select('name, sku_code, measurements').eq('id', item.category_id).single() : Promise.resolve({ data: null }),
+    db.from('stock_platforms').select('id, name, prompt, template').eq('active', true),
     db.from('stock_settings').select('value').eq('key', 'ai_model').maybeSingle(),
   ]);
   const model = String(modelRow?.value ?? LISTING_MODELS[0].id);
   if (!isListingModelId(model)) return NextResponse.json({ error: `Unknown AI model: ${model}` }, { status: 400 });
-  const targets = (plats ?? []).filter((p) => (WRITERS as readonly string[]).includes(p.name) && (!only.length || only.includes(p.name)));
+  const targets = (plats ?? []).filter((p) => ((WRITERS as readonly string[]).includes(p.name) || !!p.prompt?.trim()) && (!only.length || only.includes(p.name)));
   if (!targets.length) return NextResponse.json({ error: 'No platform to write for.' }, { status: 400 });
 
   await db.from('stock_items').update({ generating_at: new Date().toISOString() }).eq('id', itemId);
@@ -55,7 +55,10 @@ export async function POST(request: Request) {
 
     // Each platform on its own, so one failing doesn't lose the others.
     const results = await Promise.all(targets.map(async (p) => {
-      try { return { p, out: p.name === 'Vinted' ? await generateVintedContent(input) : await generateDepopContent(input) }; }
+      try {
+        const inp = { ...input, style: p.prompt };
+        return { p, out: p.name === 'Vinted' ? await generateVintedContent(inp) : p.name === 'Depop' ? await generateDepopContent(inp) : await generateGenericContent({ ...inp, style: p.prompt ?? '' }) };
+      }
       catch (e) { return { p, err: e instanceof Error ? e.message : 'Failed' }; }
     }));
 
@@ -69,12 +72,15 @@ export async function POST(request: Request) {
       await db.from('stock_items').update({ sku }).eq('id', itemId);
     }
 
+    // The item's measurements, in its category's order (Settings → Items).
+    const m = (item.measurements ?? {}) as Record<string, string>, order = [...((cat as any)?.measurements ?? []), ...Object.keys(m)];
+    const meas = [...new Set(order)].filter((k) => m[k]).map((k) => [k, m[k]] as [string, string]);
     const base = { brand: item.brand ?? '', size: item.size ?? '', condition: item.condition ?? '', sku: sku ?? '', category };
     for (const r of results) {
       await db.from('stock_listings').delete().eq('item_id', itemId).eq('platform_id', r.p.id);
       if ('out' in r && r.out) {
         const c = r.out.content as any;
-        const full = r.p.name === 'Vinted' ? buildVintedText({ ...c, ...base }) : buildDepopText({ ...c, ...base });
+        const full = fillFormat(formatFor(r.p.name, (r.p.template as any)?.format), r.p.name, { ...base, title: c.title, description: c.description, itemType: c.itemType, tags: c.tags, measurements: meas });
         // The templates open with the title; in Stock the title has its own field, so the description starts after it (Eryk, 30 Nov).
         const description = full.slice(full.indexOf('\n\n') + 2);
         await db.from('stock_listings').insert({ item_id: itemId, platform_id: r.p.id, title: c.title, description, model });

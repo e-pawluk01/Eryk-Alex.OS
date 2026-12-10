@@ -16,6 +16,35 @@ const VOICE_EXAMPLES = `Reference examples of the shop's actual voice — match 
 
 3. "Hot Pink Flamingo Polo Top" — "Hot pink polo shirt with flamingo embroidery and cap sleeves. Preppy Barbiecore piece with a fitted, fun Y2K feel." Tags: barbiecore, y2k, polo, preppy, vintage`;
 
+// The writing style for each platform (Settings → Listings → prompt). Saved prompts replace these;
+// the reply shape below each generator stays in the code, so the app can always read the answer.
+export const DEFAULT_STYLE: Record<string, string> = {
+  Depop: `You write Depop resale listings for a secondhand fashion shop specialising in Y2K and niche aesthetics. Look at the item photos and the details given.
+Title: short, punchy, aesthetic-led. Lean on specific subculture/aesthetic vocabulary (${NICHE_VOCAB}) rather than generic phrases like "giving vibes". Do not start with the brand and do not include the size.
+Description: 1-2 sentences, natural keyword-rich prose, no hashtags.
+Tags: exactly 5. Each tag is a single lowercase word or squashed-together compound with NO spaces (e.g. "acidwash" not "acid wash"). Include the brand as one of the 5 if given.
+Never invent or estimate a measurement that wasn't actually given. If seller notes are given, trust them over what you can see in the photos for anything a photo can't show (a hidden flaw, how it actually fits, a repair), and factor them into the description when relevant.
+
+${VOICE_EXAMPLES}`,
+  Vinted: `You write Vinted listing titles and tags for a secondhand fashion shop specialising in Y2K and niche aesthetics. Look at the item photos and the details given.
+Title: ONE dense, keyword-stacked title: brand, size, fit, wash/colour, standout features, and aesthetic terms (${NICHE_VOCAB}). Aim for 90-98 characters, NEVER exceed 100. Style target: "Y2K Mudd Rhinestone Embellished Cross Flap Pocket Jeans Dark Wash Contrast Stitch Vintage" (91 characters) — real searchable density, no filler words.
+Tags: exactly 15. Each tag is a single lowercase word or squashed-together compound with NO spaces. Mix broad aesthetic tags, specific micro-trends, precise item descriptors, and the brand.
+Never invent or estimate a measurement that wasn't actually given.
+
+${VOICE_EXAMPLES}`,
+};
+
+/** A platform with no built-in writer (eBay, or one added later): title, description, tags. */
+export async function generateGenericContent(input: ItemInput & { style: string }): Promise<{ content: DepopContent; cost: number | null }> {
+  const systemPrompt = `${input.style}
+
+Reply with strict JSON only (no markdown, no commentary) in exactly this shape:
+{ "title": string, "description": string, "tags": string[], "itemType": string /* a plain noun for the item, e.g. "jeans" */ }`;
+  const { parsed, cost } = await callOpenRouter(input.model, systemPrompt, buildUserText(input), input.photos);
+  return { content: { title: (parsed.title as string) ?? "", description: (parsed.description as string) ?? "", tags: Array.isArray(parsed.tags) ? (parsed.tags as string[]) : [],
+    itemType: (parsed.itemType as string) ?? input.category, measurement1Value: "", measurement2Value: "" }, cost };
+}
+
 interface Photo {
   base64: string;
   mimeType: string;
@@ -29,6 +58,7 @@ interface ItemInput {
   measurementsNotes: string;
   sellerNotes: string;
   model: ListingModelId;
+  style?: string | null; // the saved writing style; none = the built-in one
 }
 
 function buildUserText(input: ItemInput): string {
@@ -100,7 +130,7 @@ export async function generateDepopContent(input: ItemInput): Promise<{ content:
     ? `"measurement1Value": string, // the "${labels[0]}" measurement in inches, ONLY if explicitly given in the measurement notes, else ""\n  "measurement2Value": string, // the "${labels[1]}" measurement in inches, ONLY if explicitly given in the measurement notes, else ""`
     : `"measurement1Value": "", "measurement2Value": "" // this category has no flat-measurement section — always leave these blank`;
 
-  const systemPrompt = `You write Depop resale listings for a secondhand fashion shop specialising in Y2K and niche aesthetics. Look at the item photos and the details given, then reply with strict JSON only (no markdown, no commentary) in exactly this shape:
+  const shape = `You write Depop resale listings for a secondhand fashion shop specialising in Y2K and niche aesthetics. Look at the item photos and the details given, then reply with strict JSON only (no markdown, no commentary) in exactly this shape:
 {
   "title": string,        // short, punchy, aesthetic-led title. Lean on specific subculture/aesthetic vocabulary (${NICHE_VOCAB}) rather than generic phrases like "giving vibes". Do not start with the brand and do not include the size.
   "description": string,  // 1-2 sentences, natural keyword-rich prose, no hashtags
@@ -111,6 +141,7 @@ export async function generateDepopContent(input: ItemInput): Promise<{ content:
 Never invent or estimate a measurement that wasn't actually given — leave it blank rather than guess. If seller notes are given, trust them over what you can see in the photos for anything a photo can't show (a hidden flaw, how it actually fits, a repair), and factor them into the description when relevant.
 
 ${VOICE_EXAMPLES}`;
+  const systemPrompt = input.style?.trim() ? `${input.style.trim()}\n\nReply with strict JSON only (no markdown, no commentary) in exactly this shape:\n${shape.slice(shape.indexOf('{'), shape.lastIndexOf('}') + 1)}` : shape;
 
   const { parsed, cost } = await callOpenRouter(input.model, systemPrompt, buildUserText(input), input.photos);
   const content = {
@@ -138,7 +169,7 @@ export async function generateVintedContent(input: ItemInput): Promise<{ content
     ? `"measurement1Value": string, // the "${labels[0]}" measurement in inches, ONLY if explicitly given in the measurement notes, else ""\n  "measurement2Value": string, // the "${labels[1]}" measurement in inches, ONLY if explicitly given in the measurement notes, else ""`
     : `"measurement1Value": "", "measurement2Value": "" // this category has no flat-measurement section — always leave these blank`;
 
-  const systemPrompt = `You write Vinted listing titles and tags for a secondhand fashion shop specialising in Y2K and niche aesthetics. Look at the item photos and the details given, then reply with strict JSON only (no markdown, no commentary) in exactly this shape:
+  const shape = `You write Vinted listing titles and tags for a secondhand fashion shop specialising in Y2K and niche aesthetics. Look at the item photos and the details given, then reply with strict JSON only (no markdown, no commentary) in exactly this shape:
 {
   "title": string,    // ONE dense, keyword-stacked title: brand, size, fit, wash/colour, standout features, and aesthetic terms (${NICHE_VOCAB}). Aim for 90-98 characters, NEVER exceed 100. Style target: "Y2K Mudd Rhinestone Embellished Cross Flap Pocket Jeans Dark Wash Contrast Stitch Vintage" (91 characters) — real searchable density, no filler words.
   "tags": string[],   // exactly 15 tags. Each tag is a single lowercase word or squashed-together compound with NO spaces. Mix broad aesthetic tags, specific micro-trends, precise item descriptors, and the brand.
@@ -148,6 +179,7 @@ export async function generateVintedContent(input: ItemInput): Promise<{ content
 Never invent or estimate a measurement that wasn't actually given — leave it blank rather than guess.
 
 ${VOICE_EXAMPLES}`;
+  const systemPrompt = input.style?.trim() ? `${input.style.trim()}\n\nReply with strict JSON only (no markdown, no commentary) in exactly this shape:\n${shape.slice(shape.indexOf('{'), shape.lastIndexOf('}') + 1)}` : shape;
 
   const { parsed, cost } = await callOpenRouter(input.model, systemPrompt, buildUserText(input), input.photos);
   const title = ((parsed.title as string) ?? "").slice(0, 100);

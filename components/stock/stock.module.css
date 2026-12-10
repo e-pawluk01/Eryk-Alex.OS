@@ -390,3 +390,33 @@
 .bcrow:first-child { padding: 10px 14px; }
 .bcrow:last-child { border-bottom: 0; }
 .brow .bn, .bcrow .bn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* Stock settings: one window, groups open like an accordion, rows open pages with a back arrow (mockup v66–71). */
+.modal.setm { width: min(520px, calc(100% - 32px)); height: min(600px, calc(100dvh - 48px)); }
+.setm .pgend { margin-top: auto; flex: none; }
+.mh.mhb { justify-content: flex-start; gap: 6px; }
+.mh.mhb .x { margin-left: -8px; }
+.scats { display: flex; flex-direction: column; gap: 8px; }
+.scat { border: 1px solid var(--line); border-radius: 10px; }
+.scat.on { border-color: rgba(255,255,255,.18); }
+.scat.on .sic { color: var(--fg); }
+.shead2 { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: none; border: 0; text-align: left; color: var(--fg) !important; }
+.sic { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 8px; background: rgba(255,255,255,.06); color: var(--muted); }
+.sic svg { width: 16px; height: 16px; }
+.sname { font-size: 13px; font-weight: 600; }
+.ssum { flex: 1; text-align: right; font-size: 12px; color: var(--dim); }
+.chev { width: 14px; height: 14px; color: var(--dim); transition: transform .2s; flex: none; }
+.chev.up { transform: rotate(180deg); }
+.sgbody { padding: 2px 14px 12px 56px; display: flex; flex-direction: column; }
+.sgbody > .srow:last-child, .sgbody > .dd:last-child .srow { border-bottom: 0; }
+.sgl { margin: 14px 0 2px; }
+.pgcol { display: flex; flex-direction: column; gap: 8px; }
+.tml { display: flex; flex-direction: column; }
+.tmr { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--line2); font-size: 13px; }
+.tmr:last-child { border-bottom: 0; }
+.tmr small { display: block; color: var(--dim); font-size: 11.5px; margin-top: 1px; }
+.tmw { display: inline-flex; align-items: center; gap: 7px; }
+.inp.tmi { width: 58px; text-align: center; padding: 6px 8px; }
+.tms { color: var(--muted); font-size: 12px; min-width: 28px; }
+.ledit { font-size: 13px; line-height: 1.55; resize: none; flex: none; }
+.phint { font-size: 11px; color: var(--dim); line-height: 1.5; flex: none; }
