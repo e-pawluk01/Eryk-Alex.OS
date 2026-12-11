@@ -4,7 +4,6 @@ import { useEffect, useState, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { Task, Event, Topic, ContextType } from "@/lib/types";
 import { useGlobalContext, DomainType } from "@/components/global-context";
-import { cn } from "@/lib/utils";
 import { ContextTag } from "@/components/ui/context-tag";
 import { TaskItem } from "@/components/task-item";
 import { TaskDetailsPanel } from "@/components/task-details-panel";
@@ -17,7 +16,6 @@ import { NewTaskDialog } from "@/components/new-task-dialog";
 import { NewTopicDialog } from "@/components/new-topic-dialog";
 import { TopicItem } from "@/components/topic-item";
 import { WorkUpcoming } from "@/components/work-upcoming";
-import { TaskKanban } from "@/components/task-kanban";
 import { useStudy } from "@/components/study/use-study";
 import { UpcomingStrip } from "@/components/study/upcoming-strip";
 import { DeadlinesView } from "@/components/study/deadlines-view";
@@ -64,15 +62,7 @@ export default function Home() {
   const [studyPage, setStudyPage] = useState<"analytics" | "deadlines" | "materials" | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date>(startOfDay(new Date()));
-  // Today in Work: both of you side by side, or your own Kanban board.
-  const [todayView, setTodayView] = useState<"overview" | "kanban">("overview");
-  useEffect(() => {
-    try { if (localStorage.getItem("work-today-view") === "kanban") setTodayView("kanban"); } catch { /* optional */ }
-  }, []);
-  const pickTodayView = (v: "overview" | "kanban") => {
-    setTodayView(v);
-    try { localStorage.setItem("work-today-view", v); } catch { /* optional */ }
-  };
+
 
   // Work is shared; Study belongs to whoever is logged in. Only that person's
   // Study rows are downloaded or kept from live updates.
@@ -201,11 +191,10 @@ export default function Home() {
     };
   }, [me]);
 
-  // Ticking or unticking takes a task out of In progress. A ticked progress-bar
-  // task shows a full bar; unticking one that was dragged to 100% empties it.
+  // A ticked progress-bar task shows a full bar; unticking one that was dragged to 100% empties it.
   const handleToggleStatus = async (id: string, newStatus: "todo" | "done") => {
     const task = tasks.find(t => t.id === id);
-    const updates: Partial<Task> = { status: newStatus, in_progress: false };
+    const updates: Partial<Task> = { status: newStatus };
     if (newStatus === "todo" && task?.track_progress && (task.progress ?? 0) >= 100) updates.progress = 0;
     setTasks(prev => 
       prev.map(t => t.id === id ? { ...t, ...updates } : t)
@@ -398,32 +387,8 @@ export default function Home() {
           <h2 className="text-sm uppercase tracking-[0.2em] text-muted-foreground">
             {isSameDay(selectedDate, startOfDay(new Date())) ? "Today" : format(selectedDate, "MMM d, yyyy")}
           </h2>
-          {currentDomain === "WORK" && (
-            <div className="flex gap-1.5">
-              {(["overview", "kanban"] as const).map(v => (
-                <button
-                  key={v}
-                  onClick={() => pickTodayView(v)}
-                  className={cn(
-                    "px-3 py-1 text-[10px] font-bold uppercase tracking-widest rounded-full border transition-all",
-                    todayView === v ? "bg-white/15 text-white border-white/30" : "bg-white/[0.03] text-white/40 border-white/10 hover:text-white"
-                  )}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
-          {currentDomain === "WORK" && todayView === "kanban" ? (
-            <TaskKanban
-              tasks={selectedDayTasks.filter(t => !t.parent_id && (t.context === userContextName || t.is_joint))}
-              onSelect={setSelectedTask}
-              onUpdate={handleUpdateTask}
-              onToggleStatus={handleToggleStatus}
-            />
-          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             {currentDomain === "WORK" ? (
               DOMAIN_MAP[currentDomain].map(contextName => {
@@ -531,7 +496,6 @@ export default function Home() {
               </>
             )}
           </div>
-          )}
       </section>
       {currentDomain === "STUDY" && <WorkingThrough study={study} />}
       </>

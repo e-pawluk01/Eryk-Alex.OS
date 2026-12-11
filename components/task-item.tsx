@@ -15,10 +15,9 @@ interface TaskItemProps {
   onToggleStatus: (id: string, newStatus: "todo" | "done") => void;
   onSelect?: (task: Task) => void;
   onUpdate?: (id: string, updates: Partial<Task>) => void;
-  noTick?: boolean; // Kanban cards: the column says whether it's done
 }
 
-export function TaskItem({ task, onToggleStatus, onSelect, onUpdate, noTick }: TaskItemProps) {
+export function TaskItem({ task, onToggleStatus, onSelect, onUpdate }: TaskItemProps) {
 
   let daysLeftText = "";
   let colorClass = "text-muted-foreground";
@@ -63,14 +62,12 @@ export function TaskItem({ task, onToggleStatus, onSelect, onUpdate, noTick }: T
           if (onSelect) onSelect(task);
         }}
       >
-        {!noTick && (
-          <div className="pt-0.5 relative z-10" onClick={e => e.stopPropagation()}>
-            <CustomCheckbox 
-              checked={task.status === "done"} 
-              onChange={(checked) => onToggleStatus(task.id, checked ? "done" : "todo")} 
-            />
-          </div>
-        )}
+        <div className="pt-0.5 relative z-10" onClick={e => e.stopPropagation()}>
+          <CustomCheckbox 
+            checked={task.status === "done"} 
+            onChange={(checked) => onToggleStatus(task.id, checked ? "done" : "todo")} 
+          />
+        </div>
         
         <div className="flex flex-col flex-1 gap-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">

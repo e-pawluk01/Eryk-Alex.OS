@@ -28,7 +28,6 @@ export interface Task {
   study_module_id?: string | null; // timed Study task: the module its time is logged on (null = Other)
   study_what?: string | null; // and what in it, as the clock's "On what" value (material:<id>, revision, ...)
   pinned?: boolean; // kept at the top of its list
-  in_progress?: boolean; // Kanban's In progress column (Done = status "done")
 }
 
 export interface Topic {
