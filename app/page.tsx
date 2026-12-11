@@ -40,6 +40,10 @@ function AddTaskButton({ name }: { name: string }) {
   );
 }
 
+// Work's Today columns: how many open tasks show before "+ N more".
+const TASK_CAP = 6;
+const LIST_LINK = "self-start px-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-white transition-colors";
+
 export default function Home() {
   const { currentDomain, userEmail } = useGlobalContext();
 
@@ -62,6 +66,8 @@ export default function Home() {
   const [studyPage, setStudyPage] = useState<"analytics" | "deadlines" | "materials" | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date>(startOfDay(new Date()));
+  // Per Work column: the full list opened ("+ N more") and the Done fold opened.
+  const [openLists, setOpenLists] = useState<Record<string, { all?: boolean; done?: boolean }>>({});
 
 
   // Work is shared; Study belongs to whoever is logged in. Only that person's
@@ -393,7 +399,24 @@ export default function Home() {
             {currentDomain === "WORK" ? (
               DOMAIN_MAP[currentDomain].map(contextName => {
                 const contextTasks = selectedDayTasks.filter(t => t.context === contextName || (t.is_joint && ['Eryk', 'Alex'].includes(contextName)));
-                
+                // Ticked tasks leave the list for the Done fold; long lists stop at
+                // TASK_CAP with a "+ N more" to open the rest.
+                const todo = contextTasks.filter(t => t.status !== "done");
+                const doneTasks = contextTasks.filter(t => t.status === "done");
+                const open = openLists[contextName] ?? {};
+                const shown = open.all ? todo : todo.slice(0, TASK_CAP);
+                const renderTask = (task: Task) => (
+                  <TaskItem
+                    key={task.id}
+                    task={task}
+                    onToggleStatus={handleToggleStatus}
+                    onSelect={() => setSelectedTask(task)}
+                    onUpdate={handleUpdateTask}
+                  />
+                );
+                const toggleOpen = (key: "all" | "done") =>
+                  setOpenLists(prev => ({ ...prev, [contextName]: { ...prev[contextName], [key]: !prev[contextName]?.[key] } }));
+
                 return (
                   <div key={contextName} className="flex flex-col gap-4">
                     <div className="flex items-center gap-2">
@@ -409,16 +432,27 @@ export default function Home() {
                     </div>
                     
                     <div className="flex flex-col gap-2">
-                      {contextTasks.map(task => (
-                        <TaskItem 
-                          key={task.id} 
-                          task={task} 
-                          onToggleStatus={handleToggleStatus} 
-                          onSelect={() => setSelectedTask(task)}
-                          onUpdate={handleUpdateTask}
-                        />
-                      ))}
+                      {shown.map(renderTask)}
                     </div>
+
+                    {todo.length > TASK_CAP && (
+                      <button type="button" onClick={() => toggleOpen("all")} className={LIST_LINK}>
+                        {open.all ? "Show less" : `+ ${todo.length - TASK_CAP} more`}
+                      </button>
+                    )}
+
+                    {doneTasks.length > 0 && (
+                      <>
+                        <button type="button" onClick={() => toggleOpen("done")} className={LIST_LINK}>
+                          Done · {doneTasks.length}
+                        </button>
+                        {open.done && (
+                          <div className="flex flex-col gap-2">
+                            {doneTasks.map(renderTask)}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
                 );
               })
