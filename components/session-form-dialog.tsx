@@ -36,6 +36,7 @@ interface Part {
   hours: string;   // typed; unused for the first part, which gets the leftover
   minutes: string;
   note: string; // for "Other": what you were doing
+  done: string; // clock-out only: what got done (optional)
 }
 
 const COPY: Record<Mode, { label: string; question: string; save: string }> = {
@@ -69,7 +70,7 @@ export function SessionFormDialog({ mode, session, person, initialTask, initialN
   const [day, setDay] = useState(startOfDay(origStart));
   const [start, setStart] = useState(hhmm(origStart));
   const [end, setEnd] = useState(hhmm(origEnd));
-  const [parts, setParts] = useState<Part[]>([{ task: session?.task ?? initialTask ?? "Sourcing", hours: "", minutes: "", note: session?.note ?? initialNote ?? "" }]);
+  const [parts, setParts] = useState<Part[]>([{ task: session?.task ?? initialTask ?? "Sourcing", hours: "", minutes: "", note: session?.note ?? initialNote ?? "", done: "" }]);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // Clocking out: Cancel deletes the running session instead, so no time is saved. Tap twice.
@@ -143,7 +144,7 @@ export function SessionFormDialog({ mode, session, person, initialTask, initialN
     const used = new Set(parts.map((p) => p.task));
     const next = ["Packing / Shipping", "Listing", "Photography", "Sourcing", ...WORK_TASKS].find((t) => !used.has(t)) ?? "Other";
     const give = Math.max(1, Math.min(60, Math.floor(firstSeconds / 60 / 2)));
-    setParts((prev) => [...prev, { task: next, hours: String(Math.floor(give / 60)), minutes: String(give % 60), note: "" }]);
+    setParts((prev) => [...prev, { task: next, hours: String(Math.floor(give / 60)), minutes: String(give % 60), note: "", done: "" }]);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -159,7 +160,10 @@ export function SessionFormDialog({ mode, session, person, initialTask, initialN
     parts.forEach((p, i) => {
       const seconds = i === 0 ? firstSeconds + pausedSeconds : partMinutes(p) * 60;
       const pieceEnd = new Date(cursor.getTime() + seconds * 1000);
-      pieces.push({ task: p.task, note: p.note, startedAt: cursor, endedAt: pieceEnd, pausedSeconds: i === 0 ? pausedSeconds : 0 });
+      pieces.push({
+        task: p.task, note: p.note, startedAt: cursor, endedAt: pieceEnd, pausedSeconds: i === 0 ? pausedSeconds : 0,
+        done: mode === "clockout" ? p.done : undefined,
+      });
       cursor = pieceEnd;
     });
 
@@ -386,6 +390,16 @@ export function SessionFormDialog({ mode, session, person, initialTask, initialN
                       placeholder="What were you doing?"
                       aria-label={`What task ${i + 1} was`}
                       className="ml-[18px] w-[calc(100%-18px)] bg-black/40 border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white/90 outline-none focus:border-white/30 placeholder:text-white/25"
+                    />
+                  )}
+                  {mode === "clockout" && (
+                    <textarea
+                      value={p.done}
+                      onChange={(e) => updatePart(i, { done: e.target.value })}
+                      placeholder="What got done?"
+                      aria-label={`What got done on task ${i + 1}`}
+                      rows={2}
+                      className="ml-[18px] w-[calc(100%-18px)] h-16 resize-none bg-black/40 border border-white/10 rounded-lg px-3 py-2.5 text-[13px] leading-snug text-white/90 outline-none focus:border-white/30 placeholder:text-white/25"
                     />
                   )}
                   </React.Fragment>

@@ -109,6 +109,7 @@ export interface WorkSession {
   // Logged as "just hours": the day and length are real, the clock times aren't.
   no_times?: boolean;
   note?: string | null; // for "Other": what you were actually doing
+  done_note?: string | null; // what got done, typed at clock-out (optional)
   paused_at?: string | null; // set while paused
   paused_seconds?: number; // paused so far on a running session
 }
@@ -185,6 +186,9 @@ export interface SessionPiece {
   endedAt: Date;
   pausedSeconds?: number; // time paused inside this piece, not counted as worked
   note?: string | null; // for "Other": what you were doing
+  // What got done, from the clock-out box. Left out (undefined) when editing or
+  // adding a session, so an edit never wipes what was typed at clock-out.
+  done?: string;
 }
 
 /**
@@ -207,6 +211,7 @@ export async function saveSessionPieces(
     duration: Math.round((p.endedAt.getTime() - p.startedAt.getTime()) / 1000 - (p.pausedSeconds ?? 0)),
     no_times: noTimes,
     note: p.task === "Other" ? p.note?.trim() || null : null,
+    ...(p.done !== undefined ? { done_note: p.done.trim() || null } : {}),
   }));
   const rows = rowsFor(person);
 
