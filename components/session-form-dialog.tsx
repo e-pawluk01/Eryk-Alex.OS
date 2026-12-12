@@ -162,7 +162,8 @@ export function SessionFormDialog({ mode, session, person, initialTask, initialN
       const pieceEnd = new Date(cursor.getTime() + seconds * 1000);
       pieces.push({
         task: p.task, note: p.note, startedAt: cursor, endedAt: pieceEnd, pausedSeconds: i === 0 ? pausedSeconds : 0,
-        done: mode === "clockout" ? p.done : undefined,
+        // "Other" has no done box (its "What were you doing?" covers it), so nothing is saved there.
+        done: mode === "clockout" ? (p.task === "Other" ? "" : p.done) : undefined,
       });
       cursor = pieceEnd;
     });
@@ -392,7 +393,7 @@ export function SessionFormDialog({ mode, session, person, initialTask, initialN
                       className="ml-[18px] w-[calc(100%-18px)] bg-black/40 border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white/90 outline-none focus:border-white/30 placeholder:text-white/25"
                     />
                   )}
-                  {mode === "clockout" && (
+                  {mode === "clockout" && p.task !== "Other" && (
                     <textarea
                       value={p.done}
                       onChange={(e) => updatePart(i, { done: e.target.value })}
