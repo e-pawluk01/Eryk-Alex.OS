@@ -7,7 +7,7 @@ export interface StudySession {
   id: string;
   person: string;
   module_id: string | null; // null for "Other"
-  kind: "general" | "material" | "deadline" | "revision" | "practice" | "preparation" | "other"; // "general" only on early sessions
+  kind: "general" | "material" | "deadline" | "revision" | "practice" | "preparation" | "clarifying" | "other"; // "general" only on early sessions
   note: string | null; // what you were doing, typed (for "Other", or "Something else" in a module)
   material_id: string | null;
   deadline_id: string | null;
@@ -174,6 +174,7 @@ export function sessionFields(moduleId: string, what: string, otherText: string)
   if (what === CUSTOM) return { module_id: moduleId, kind: "other", material_id: null, deadline_id: null, note: otherText.trim() };
   if (what === "practice") return { module_id: moduleId, kind: "practice", material_id: null, deadline_id: null, note: null };
   if (what === "preparation") return { module_id: moduleId, kind: "preparation", material_id: null, deadline_id: null, note: null };
+  if (what === "clarifying") return { module_id: moduleId, kind: "clarifying", material_id: null, deadline_id: null, note: null };
   return { module_id: moduleId, kind: "revision", material_id: null, deadline_id: null, note: null };
 }
 
@@ -183,6 +184,7 @@ export function choiceOf(s: Pick<StudySession, "module_id" | "kind" | "material_
   if (s.kind === "material" && s.material_id) return { moduleId: s.module_id, what: `material:${s.material_id}`, otherText: "" };
   if (s.kind === "deadline" && s.deadline_id) return { moduleId: s.module_id, what: `deadline:${s.deadline_id}`, otherText: "" };
   if (s.kind === "practice") return { moduleId: s.module_id, what: "practice", otherText: "" };
+  if (s.kind === "clarifying") return { moduleId: s.module_id, what: "clarifying", otherText: "" };
   if (s.kind === "other") return { moduleId: s.module_id, what: CUSTOM, otherText: s.note ?? "" };
   return { moduleId: s.module_id, what: "revision", otherText: "" };
 }
@@ -197,6 +199,7 @@ export function whatLabel(s: Pick<StudySession, "kind" | "material_id" | "deadli
   if (s.kind === "other") return s.note || "Other";
   if (s.kind === "practice") return "Practice questions";
   if (s.kind === "preparation") return "Preparation";
+  if (s.kind === "clarifying") return "Clarifying";
   if (s.kind === "material") return materials.find(m => m.id === s.material_id)?.title ?? "Material";
   if (s.kind === "deadline") return deadlines.find(d => d.id === s.deadline_id)?.title ?? "Deadline";
   return s.kind === "revision" ? "Revision" : "General";

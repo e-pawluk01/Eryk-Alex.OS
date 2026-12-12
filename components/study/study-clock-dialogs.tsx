@@ -177,6 +177,7 @@ export function WhatSelect({ study, moduleId, value, onChange }: { study: StudyD
       { value: "revision", label: "Revision" },
       { value: "practice", label: "Practice questions" },
       { value: "preparation", label: "Preparation" },
+      { value: "clarifying", label: "Clarifying" },
       { value: CUSTOM, label: "Something else…" },
     ]} />
   );

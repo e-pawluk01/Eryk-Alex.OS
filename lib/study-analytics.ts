@@ -69,6 +69,7 @@ export const KINDS: { kind: StudySession["kind"]; label: string; color: string }
   { kind: "deadline", label: "Deadline", color: "#d95926" },
   { kind: "revision", label: "Revision", color: "#199e70" },
   { kind: "practice", label: "Practice", color: "#c98500" },
+  { kind: "clarifying", label: "Clarifying", color: "#4c4ce6" },
   { kind: "other", label: "Something else", color: "#8a8f98" },
   { kind: "general", label: "General", color: OTHER_STUDY_COLOR },
 ];
