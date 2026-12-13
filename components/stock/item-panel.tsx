@@ -629,7 +629,7 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
   const folder = item.code;
   const [photos, setPhotos] = useState<{ name: string; url: string }[] | null>(null);
   // Not allowed yet this browser session: say so, with the button to allow it (Eryk, 13 Dec: it looked like "No photos").
-  const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0);
+  const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0), [err, setErr] = useState("");
   useEffect(() => {
     let alive = true, urls: string[] = [];
     photoFolder().then(async (f) => {
