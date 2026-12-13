@@ -629,14 +629,14 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
   const folder = item.code;
   const [photos, setPhotos] = useState<{ name: string; url: string }[] | null>(null);
   // Not allowed yet this browser session: say so, with the button to allow it (Eryk, 13 Dec: it looked like "No photos").
-  const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0);
+  const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0), [root, setRoot] = useState("");
   useEffect(() => {
     let alive = true, urls: string[] = [];
     photoFolder().then(async (f) => {
       if (f.state !== "ok") { if (alive) { setAsk(f); setPhotos([]); } return; }
       const list = await itemPhotos(f.dir, folder);
       urls = list.map((p) => p.url);
-      if (alive) { setAsk(null); setPhotos(list); } else urls.forEach(URL.revokeObjectURL);
+      if (alive) { setAsk(null); setRoot(f.dir.name); setPhotos(list); } else urls.forEach(URL.revokeObjectURL);
     }).catch(() => alive && setPhotos([]));
     return () => { alive = false; urls.forEach(URL.revokeObjectURL); };
   }, [folder, item.status, reload]);
@@ -654,7 +654,10 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
     <div className={s.empty2}>
       <span className={s.eic}><Camera className="w-[22px] h-[22px]" /></span>
       <span className={s.et}>No photos yet</span>
-      <span className={s.sub}>Drag them into OS Photos / Inbox, then sort them in the photo inbox.</span>
+      {/* Say where it looked, so a wrong folder choice shows (Eryk, 13 Dec). */}
+      <span className={s.sub}>Nothing in {root || "OS Photos"} / {folder}. Drag them into OS Photos / Inbox, then sort them in the photo inbox.</span>
+      {root && root !== "OS Photos" && <button className={s.btn} onClick={() => setAsking(true)}>Choose OS Photos</button>}
+      {asking && <PhotoFolderDialog folder={{ state: "none" }} onClose={() => setAsking(false)} onReady={() => { setAsking(false); setReload((n) => n + 1); }} />}
     </div>
   );
   // Generate: tick the photos that go to the AI (the first three until changed).
