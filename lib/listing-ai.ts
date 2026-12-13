@@ -103,16 +103,25 @@ async function callOpenRouter(model: ListingModelId, systemPrompt: string, userT
     }),
   });
 
-  if (!res.ok) throw new Error(`The AI service didn't respond (status ${res.status}).`);
+  // Plain-words reasons, with what OpenRouter itself said (Eryk, 13 Dec: the old message didn't say why).
+  if (!res.ok) {
+    const said = await res.json().then((j) => j?.error?.message as string | undefined).catch(() => undefined);
+    const why = res.status === 401 ? "the OpenRouter key isn't valid" : res.status === 402 ? "OpenRouter is out of credit" : res.status === 429 ? "too many requests at once, try again in a minute"
+      : res.status === 404 || res.status === 400 ? `the model ${model} couldn't take this request` : res.status >= 500 ? "OpenRouter is having problems right now" : `status ${res.status}`;
+    throw new Error(`AI service error: ${why}${said ? ` (${said})` : ""}.`);
+  }
 
   const data = await res.json();
+  if (data?.error) throw new Error(`AI service error: ${data.error.message ?? "unknown"}.`);
   const raw: string | undefined = data.choices?.[0]?.message?.content;
-  if (!raw) throw new Error("The AI didn't return anything usable.");
+  if (!raw) throw new Error(`The AI sent back an empty answer${data.choices?.[0]?.finish_reason ? ` (${data.choices[0].finish_reason})` : ""}.`);
 
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) throw new Error("The AI's response wasn't in the expected format.");
+  if (!jsonMatch) throw new Error(`The AI didn't answer in the listing format. It said: "${raw.slice(0, 120)}"`);
+  let parsed: Record<string, unknown>;
+  try { parsed = JSON.parse(jsonMatch[0]); } catch { throw new Error("The AI's answer was cut off or broken, so it couldn't be read."); }
   const cost = typeof data.usage?.cost === "number" ? data.usage.cost : null;
-  return { parsed: JSON.parse(jsonMatch[0]), cost };
+  return { parsed, cost };
 }
 
 export interface DepopContent {

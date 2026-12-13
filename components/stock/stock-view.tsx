@@ -124,18 +124,18 @@ export function StockView() {
     setToast(`Generating ${its.length} item${its.length === 1 ? "" : "s"}…`);
     const now = new Date().toISOString(), ids = new Set(its.map((i) => i.id));
     setData((d) => d && { ...d, items: d.items.map((i) => (ids.has(i.id) ? { ...i, generating_at: now } : i)) });
-    const ok: string[] = [], bad: string[] = [];
+    const ok: string[] = [], bad: string[] = [], why: string[] = [];
     for (const it of its) {
       try {
         const r = await generateItem(it, f.dir, regen ? genState(it, data).failed : undefined);
         ok.push(it.id); // show what did get written, even if a platform failed
-        if (r.failed.length) bad.push(it.id);
-      } catch (e: any) { bad.push(it.id); setToast(e?.message || "Generate failed"); }
+        if (r.failed.length) { bad.push(it.id); why.push(...r.failed.map((p) => `${it.code} ${p}: ${r.errors[p] ?? "failed"}`)); }
+      } catch (e: any) { bad.push(it.id); why.push(e?.message || `${it.code}: generate failed`); }
       await refresh();
     }
     setGenBusy(false);
-    if (bad.length && !ok.length) return;
-    setToast(bad.length ? `${bad.length} didn't fully generate` : `Generated ${ok.length}`);
+    // The reason, not just a count (Eryk, 13 Dec). Several: the first, and how many more.
+    setToast(why.length ? `Didn't generate. ${why[0]}${why.length > 1 ? ` (+${why.length - 1} more)` : ""}` : `Generated ${ok.length}`);
     if (ok.length) setListing(ok);
   };
 
@@ -168,7 +168,8 @@ export function StockView() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2400);
+    // Long messages (a generate error) stay up long enough to read.
+    const t = setTimeout(() => setToast(null), Math.max(2400, toast.length * 60));
     return () => clearTimeout(t);
   }, [toast]);
 

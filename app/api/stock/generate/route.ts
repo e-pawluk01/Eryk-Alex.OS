@@ -59,7 +59,7 @@ export async function POST(request: Request) {
         const inp = { ...input, style: p.prompt };
         return { p, out: p.name === 'Vinted' ? await generateVintedContent(inp) : p.name === 'Depop' ? await generateDepopContent(inp) : await generateGenericContent({ ...inp, style: p.prompt ?? '' }) };
       }
-      catch (e) { return { p, err: e instanceof Error ? e.message : 'Failed' }; }
+      catch (e) { const err = e instanceof Error ? e.message : String(e); console.error(`[generate] ${item.code} ${p.name}: ${err}`); return { p, err }; }
     }));
 
     // The SKU: given the first time anything is written (its category's code + the next number).
@@ -91,10 +91,12 @@ export async function POST(request: Request) {
 
     const { data: failedRows } = await db.from('stock_listings').select('id').eq('item_id', itemId).eq('failed', true);
     const failed = results.filter((r) => !('out' in r)).map((r) => r.p.name);
+    const errors = Object.fromEntries(results.filter((r) => 'err' in r).map((r) => [r.p.name, (r as { err: string }).err]));
     const done = !(failedRows ?? []).length;
     await db.from('stock_items').update({ generating_at: null, ...(done ? { status: 'upload' } : {}) }).eq('id', itemId);
-    return NextResponse.json({ ok: true, sku, failed, done });
+    return NextResponse.json({ ok: true, sku, failed, errors, done });
   } catch (e) {
+    console.error(`[generate] ${item.code}:`, e);
     await db.from('stock_items').update({ generating_at: null }).eq('id', itemId);
     return NextResponse.json({ error: e instanceof Error ? e.message : 'Generate failed' }, { status: 500 });
   }
