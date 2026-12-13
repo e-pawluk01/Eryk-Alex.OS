@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { StockData, photosDone } from "@/lib/stock";
-import { FolderState, InboxPhoto, chooseFolder, allowFolder, readInbox, groupByTime, sortGroups } from "@/lib/photos";
+import { FolderState, InboxPhoto, chooseFolder, readInbox, groupByTime, sortGroups } from "@/lib/photos";
 import { Select } from "@/components/ui/select";
 import { ModalHead, cx } from "./ui";
 import s from "./stock.module.css";
@@ -24,33 +24,24 @@ function useEscape(onClose: () => void) {
 export function PhotoFolderDialog({ folder, onClose, onReady }: {
   folder: FolderState; onClose: () => void; onReady: (dir: Dir) => void;
 }) {
-  const [error, setError] = useState<string | null>(null);
-  // The folder picker only opens straight from a click. Asking Arc to allow the folder uses up that click,
-  // so if Arc says no (or never answers), the button turns into "Choose folder" for a fresh click (Eryk, 13 Dec:
-  // it failed with "User activation required").
-  const [pick, setPick] = useState(folder.state === "none");
-  const first = folder.state === "none";
+  const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  // One click, one browser window: the folder picker (it opens in OS Photos). Arc's own "allow" prompt hung and
+  // then blocked the picker ("File picker already active"), so it's no longer used (Eryk, 13 Dec).
+  const pick = true, first = folder.state === "none";
   useEscape(onClose);
   const go = async () => {
-    setError(null);
-    try {
-      if (!pick && folder.state === "ask") {
-        let ok = false;
-        try { ok = await Promise.race([allowFolder(folder.dir), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]); } catch { /* falls to Choose folder */ }
-        if (ok) return onReady(folder.dir);
-        setPick(true);
-        setError("Arc didn't allow it. Press Choose folder and pick OS Photos.");
-        return;
-      }
-      onReady(await chooseFolder());
-    } catch (e: any) { if (e?.name !== "AbortError") setError(e?.message || "Couldn't open the folder."); }
+    if (busy) return;
+    setError(null); setBusy(true);
+    try { onReady(await chooseFolder()); }
+    catch (e: any) { if (e?.name !== "AbortError") setError(e?.message || "Couldn't open the folder."); }
+    finally { setBusy(false); }
   };
   return createPortal(
     <div className={s.root}>
       <div className={s.scrim} onClick={onClose} />
       <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Photo folder">
         <ModalHead title="Photo folder" onClose={onClose} />
-        <span className={s.sub}>{first ? "Choose the OS Photos folder. The app remembers it." : "Arc needs your OK to open OS Photos again."}</span>
+        <span className={s.sub}>{first ? "Choose the OS Photos folder. The app remembers it." : "Pick OS Photos again so Arc lets the app read it."}</span>
         {error && <div className={s.err}>{error}</div>}
         <button className={s.btnw} onClick={go}>{pick ? "Choose folder" : "Allow access"}</button>
       </div>
