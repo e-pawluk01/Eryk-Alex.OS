@@ -24,7 +24,6 @@ import s from "./stock.module.css";
 /** The list's info column (mockup infoFor): the batch for orders, the jobs for Prep, "Measured · category" for Photos. */
 function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, category: string | undefined) {
   if (it.status === "sold") { const x = data.sales.find((y) => y.item_id === it.id); return x ? <HowPill how={x.how_sold} bundle={x.bundle_code} short /> : null; }
-  if (["paid", "in_transit", "to_check"].includes(it.status)) return batch ? <BatchTag batch={batch} data={data} /> : null;
   if (it.status === "prep") {
     // Only the jobs it needs (ticked at the check).
     const jobs = ([["Steam", Wind, it.steam_done, it.needs_steam], ["Repair", Scissors, it.repair_done, it.needs_repair], ["Measure", Ruler, it.measure_done, it.needs_measure]] as const).filter((j) => j[3]);
@@ -186,6 +185,7 @@ export function StockView() {
   // Removed resets on the 1st too (Eryk, 8 Dec): this month's exits
   const recentExit = (it: StockItem) => !it.exit_date || thisMonth(it.exit_date);
   const binView = bin && !q.trim();
+  const ticks = filter === "Generate" && !q && !binView, noInfo = filter === "Orders" && !q.trim() && !binView;
   const list = q.trim()
     ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
     : binView ? items.filter((it) => REMOVED.includes(it.status) && recentExit(it)).sort((a, b) => (b.exit_date ?? "").localeCompare(a.exit_date ?? ""))
@@ -225,12 +225,14 @@ export function StockView() {
         <BatchList data={data} onOpen={(b) => setOpenBatch(b.id)} onAction={batchStep} />
       )}
 
-      <div className={s.list}>
+      {/* Table layout (Eryk, 13 Dec sketch): every column but Item the same width, all centred. The tick column only on Generate;
+          Orders has no Stage column, its batch and piece sit in Batch. */}
+      <div className={cx(s.list, s.tbl, !ticks && s.nock, noInfo && s.noinfo)}>
         <div className={s.rowh}>
-          <span /><span className={s.lbl}>ID / SKU</span><span className={s.lbl}>Item</span><span className={s.lbl}>Status</span>
-          <span className={s.lbl}>{binView ? "Why" : filter === "Orders" && !q ? "Batch" : "Stage"}</span>
-          <span className={cx(s.lbl, s.c)}>Since</span><span className={cx(s.lbl, s.c)}>{binView ? "Loss" : filter === "Sold" && !q ? "Sold" : "Price"}</span>
-          <span className={s.lbl} style={{ textAlign: "right" }}>Platforms</span>
+          {ticks && <span />}<span className={s.lbl}>ID / SKU</span><span className={cx(s.lbl, s.l)}>Item</span><span className={s.lbl}>Batch</span><span className={s.lbl}>Status</span>
+          {!noInfo && <span className={s.lbl}>{binView ? "Why" : "Stage"}</span>}
+          <span className={s.lbl}>Since</span><span className={s.lbl}>{binView ? "Loss" : filter === "Sold" && !q ? "Sold" : "Price"}</span>
+          <span className={s.lbl}>Sites</span>
         </div>
         {loadError ? (
           <div className={s.empty}>{loadError}</div>
@@ -253,11 +255,16 @@ export function StockView() {
                   onClick={(e) => { e.stopPropagation(); setPicked((p) => { const n = new Set(p); n.has(it.id) ? n.delete(it.id) : n.add(it.id); return n; }); }}>
                   <span className={s.box} />
                 </button>
-              ) : <span />}
+              ) : ticks ? <span /> : null}
               <span className={cx(s.mono, s.id)}>{it.sku || it.code}</span>
-              <span className={s.nm}><span className={s.nmt}>{it.name}</span><PiecePill item={it} /></span>
+              <span className={s.nm}><span className={s.nmt}>{it.name}</span></span>
+              {/* Batch: the batch, and which piece of a bundle beside it; on Live the batch alone */}
+              <span className={cx(s.pc, (it.status === "live" || it.status === "taken_down") && s.solo)}>
+                <span>{batch && <BatchTag batch={batch} data={data} />}</span>
+                {it.status !== "live" && it.status !== "taken_down" && <span><PiecePill item={it} /></span>}
+              </span>
               <span className={s.st}><StatusChip status={it.status} item={REMOVED.includes(it.status) ? it : undefined} /></span>
-              <span className={s.info}>{binView ? <span className={s.sub} style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{whyOf(it) ?? "—"}</span> : infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
+              {!noInfo && <span className={s.info}>{binView ? <span className={s.sub} style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{whyOf(it) ?? "—"}</span> : infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>}
               <span className={s.since} title={`${since} days in ${REMOVED.includes(it.status) ? exitLabel(it) : STATUS_LABEL[it.status]}`}>{since}d</span>
               {/* an order's "~£" price is an estimate: grey, like the panel's headline (Eryk, 26 Nov) */}
               <span className={s.pr}>{binView ? (lossOf(it) ? <span style={{ color: "#fca5a5" }}>−{gbp(lossOf(it))}</span> : <span className={s.dash}>—</span>) : price == null ? <span className={s.dash}>—</span> : price.startsWith("~") ? <span className={s.est}>{price}</span> : price}</span>
