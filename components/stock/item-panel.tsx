@@ -96,7 +96,18 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
     setHistOpen(open);
     if (open) { try { setHist(await itemHistory(item.id)); } catch { setHist([]); } }
   };
-  const saveNotesIfChanged = () => { if (notes !== (item.notes ?? "")) saveNotes(item.id, notes).catch(() => {}); };
+  // Notes save when the box loses focus, and also when the panel closes or switches item (Esc never blurs the box).
+  // After saving, the list reloads, so reopening the item shows the new notes.
+  const notesRef = useRef({ id: item.id, saved: item.notes ?? "", text: notes });
+  notesRef.current.text = notes;
+  const flushNotes = () => {
+    const n = notesRef.current;
+    if (n.text === n.saved) return;
+    n.saved = n.text;
+    saveNotes(n.id, n.text).then(() => onChanged()).catch(() => onChanged("Couldn't save the notes"));
+  };
+  useEffect(() => { notesRef.current = { id: item.id, saved: item.notes ?? "", text: item.notes ?? "" }; return flushNotes; }, [item.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const saveNotesIfChanged = flushNotes;
 
   // The headline: an order shows its rough price so far (paid + its two bank fees), marked "~".
   const rough = (item.paid ?? 0) + (item.non_gbp_fee ?? 0) + (item.purchase_fee ?? 0);
