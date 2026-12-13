@@ -41,12 +41,12 @@ function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, 
     const g = genState(it, data);
     return g.state === "generating" ? <span className={s.chip} style={{ "--c": "#8a8f98" } as React.CSSProperties}>Generating…</span>
       : g.state === "failed" ? <span className={cx(s.chip, s.bad)} title={`${g.failed.join(", ")} didn't generate`}>Failed</span>
-      : <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
+      : <span className={s.chip} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   }
   // Live / Taken down: the stage bar (grey while on hold or down everywhere).
   if (it.status === "live" || it.status === "taken_down") return <StageBar item={it} />;
   // Upload (Eryk, 30 Nov): waiting to be uploaded is Ready, the same pill as Generate.
-  if (it.status === "upload") return <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
+  if (it.status === "upload") return <span className={s.chip} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   return null;
 }
 
