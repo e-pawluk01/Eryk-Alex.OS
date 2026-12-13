@@ -2,7 +2,7 @@
 // Shared by the dropdown and the API route, so the route only ever sends a
 // model that's on this list.
 export const LISTING_MODELS = [
-  { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+  { id: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }, // 2.5 Pro was retired by OpenRouter (13 Dec)
   { id: "anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5" },
 ] as const;
 

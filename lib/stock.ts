@@ -1,4 +1,5 @@
 // The new stock tables (supabase/migrations/20261124120000_stock_tables.sql).
+import { LISTING_MODELS, isListingModelId } from "./listing-models";
 // Runs alongside the Google Sheet: nothing here reads or writes the sheet.
 import { supabase } from "@/lib/supabase";
 import { timings } from "@/lib/listing-ladder";
@@ -308,7 +309,7 @@ export async function loadStock(): Promise<StockData> {
       startDays: Number((settings.data?.find((r) => r.key === "stage_timings")?.value as any)?.start_days ?? 28),
       timings: { ...DEFAULT_TIMINGS, ...((settings.data?.find((r) => r.key === "stage_timings")?.value as Partial<StageTimings>) ?? {}) },
       suggestions: { ...DEFAULT_SUGGESTIONS, ...((settings.data?.find((r) => r.key === "price_suggestions")?.value as Partial<PriceSuggestions>) ?? {}) },
-      aiModel: String(settings.data?.find((r) => r.key === "ai_model")?.value ?? "google/gemini-2.5-pro"),
+      aiModel: ((m) => (isListingModelId(m) ? m : LISTING_MODELS[0].id))(String(settings.data?.find((r) => r.key === "ai_model")?.value ?? "")),
     },
   };
 }

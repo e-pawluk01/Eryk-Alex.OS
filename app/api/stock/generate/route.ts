@@ -41,8 +41,8 @@ export async function POST(request: Request) {
     db.from('stock_platforms').select('id, name, prompt, template').eq('active', true),
     db.from('stock_settings').select('value').eq('key', 'ai_model').maybeSingle(),
   ]);
-  const model = String(modelRow?.value ?? LISTING_MODELS[0].id);
-  if (!isListingModelId(model)) return NextResponse.json({ error: `Unknown AI model: ${model}` }, { status: 400 });
+  // A saved model that's no longer offered (e.g. retired) falls back to the first one.
+  const saved = String(modelRow?.value ?? ''), model = isListingModelId(saved) ? saved : LISTING_MODELS[0].id;
   const targets = (plats ?? []).filter((p) => ((WRITERS as readonly string[]).includes(p.name) || !!p.prompt?.trim()) && (!only.length || only.includes(p.name)));
   if (!targets.length) return NextResponse.json({ error: 'No platform to write for.' }, { status: 400 });
 

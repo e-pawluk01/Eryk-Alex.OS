@@ -9,7 +9,7 @@ import { StockData, StockListing } from "@/lib/stock";
 import { ModalHead, cx } from "./ui";
 import s from "./stock.module.css";
 
-export function ListingDialog({ ids, data, onClose, onCopied }: { ids: string[]; data: StockData; onClose: () => void; onCopied: (msg: string) => void }) {
+export function ListingDialog({ ids, data, errors = {}, onClose, onCopied }: { ids: string[]; data: StockData; errors?: Record<string, string[]>; onClose: () => void; onCopied: (msg: string) => void }) {
   const [at, setAt] = useState(0);
   const item = data.items.find((i) => i.id === ids[at]);
   const rows = data.listings.filter((l) => l.item_id === ids[at] && !l.failed);
@@ -26,7 +26,8 @@ export function ListingDialog({ ids, data, onClose, onCopied }: { ids: string[];
       <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Listing">
         <ModalHead title={ids.length > 1 ? `Generated · ${at + 1} of ${ids.length}` : "Listing"} onClose={onClose} />
         <div className={s.mitem}><span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span><span className={s.mname}>{item.name}</span></div>
-        <ListingBody key={ids[at]} rows={rows} onCopied={onCopied} />
+        {(errors[ids[at]] ?? []).map((e) => <div key={e} className={s.err}>{e.replace(/^([^:]+): AI service error: /, "$1: ")}</div>)}
+        {(rows.length || !errors[ids[at]]) && <ListingBody key={ids[at]} rows={rows} onCopied={onCopied} />}
         {at < ids.length - 1 && <button className={s.btnw} onClick={() => setAt(at + 1)}>Next</button>}
       </div>
     </div>,
