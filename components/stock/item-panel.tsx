@@ -629,7 +629,7 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
   const folder = item.code;
   const [photos, setPhotos] = useState<{ name: string; url: string }[] | null>(null);
   // Not allowed yet this browser session: say so, with the button to allow it (Eryk, 13 Dec: it looked like "No photos").
-  const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0);
+  const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0), [err, setErr] = useState("");
   useEffect(() => {
     let alive = true, urls: string[] = [];
     photoFolder().then(async (f) => {
@@ -637,7 +637,7 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
       const list = await itemPhotos(f.dir, folder);
       urls = list.map((p) => p.url);
       if (alive) { setAsk(null); setPhotos(list); } else urls.forEach(URL.revokeObjectURL);
-    }).catch(() => alive && setPhotos([]));
+    }).catch((e) => { if (alive) { setErr(`${e?.name ?? "Error"}: ${e?.message ?? e}`); setPhotos([]); } });
     return () => { alive = false; urls.forEach(URL.revokeObjectURL); };
   }, [folder, item.status, reload]);
   if (photos === null) return null;
@@ -648,6 +648,15 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
       <span className={s.sub}>Arc needs your OK to show the photos from OS Photos.</span>
       <button className={s.btn} onClick={() => setAsking(true)}>Allow access</button>
       {asking && <PhotoFolderDialog folder={ask} onClose={() => setAsking(false)} onReady={() => { setAsking(false); setReload((n) => n + 1); }} />}
+    </div>
+  );
+  // The real reason the photos couldn't be read (Eryk, 13 Dec: "No photos yet" while they were there).
+  if (err) return (
+    <div className={s.empty2}>
+      <span className={s.eic}><Camera className="w-[22px] h-[22px]" /></span>
+      <span className={s.et}>Couldn't read the photos</span>
+      <span className={s.sub}>{err}</span>
+      <button className={s.btn} onClick={() => { setErr(""); setReload((n) => n + 1); }}>Try again</button>
     </div>
   );
   if (!photos.length) return (
