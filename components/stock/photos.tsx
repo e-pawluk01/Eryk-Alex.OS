@@ -25,19 +25,24 @@ export function PhotoFolderDialog({ folder, onClose, onReady }: {
   folder: FolderState; onClose: () => void; onReady: (dir: Dir) => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  // The folder picker only opens straight from a click. Asking Arc to allow the folder uses up that click,
+  // so if Arc says no (or never answers), the button turns into "Choose folder" for a fresh click (Eryk, 13 Dec:
+  // it failed with "User activation required").
+  const [pick, setPick] = useState(folder.state === "none");
   const first = folder.state === "none";
   useEscape(onClose);
   const go = async () => {
     setError(null);
     try {
-      if (folder.state === "ask") {
-        // Ask the browser to allow the folder it remembers. Some browsers (Arc) never answer or refuse silently:
-        // then open the folder picker straight away (it starts in OS Photos), which allows it again.
+      if (!pick && folder.state === "ask") {
         let ok = false;
-        try { ok = await Promise.race([allowFolder(folder.dir), new Promise<boolean>((r) => setTimeout(() => r(false), 1500))]); } catch { /* fall through to the picker */ }
-        onReady(ok ? folder.dir : await chooseFolder());
+        try { ok = await Promise.race([allowFolder(folder.dir), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]); } catch { /* falls to Choose folder */ }
+        if (ok) return onReady(folder.dir);
+        setPick(true);
+        setError("Arc didn't allow it. Press Choose folder and pick OS Photos.");
+        return;
       }
-      else onReady(await chooseFolder());
+      onReady(await chooseFolder());
     } catch (e: any) { if (e?.name !== "AbortError") setError(e?.message || "Couldn't open the folder."); }
   };
   return createPortal(
@@ -47,7 +52,7 @@ export function PhotoFolderDialog({ folder, onClose, onReady }: {
         <ModalHead title="Photo folder" onClose={onClose} />
         <span className={s.sub}>{first ? "Choose the OS Photos folder. The app remembers it." : "Arc needs your OK to open OS Photos again."}</span>
         {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} onClick={go}>{first ? "Choose folder" : "Allow access"}</button>
+        <button className={s.btnw} onClick={go}>{pick ? "Choose folder" : "Allow access"}</button>
       </div>
     </div>,
     document.body,
