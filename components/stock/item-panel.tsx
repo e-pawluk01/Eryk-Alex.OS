@@ -7,7 +7,8 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal, EyeOff, Trash2 } from "lucide-react";
 import { OrderRefundedDialog } from "./batches";
 import { SaleDialog, HowPill } from "./sold";
-import { photoFolder, itemPhotos } from "@/lib/photos";
+import { photoFolder, itemPhotos, FolderState } from "@/lib/photos";
+import { PhotoFolderDialog } from "./photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
@@ -627,16 +628,28 @@ function EditDialog({ item, data, field, onClose, onSaved }: {
 function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: boolean; onChanged?: (msg?: string) => void }) {
   const folder = item.code;
   const [photos, setPhotos] = useState<{ name: string; url: string }[] | null>(null);
+  // Not allowed yet this browser session: say so, with the button to allow it (Eryk, 13 Dec: it looked like "No photos").
+  const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0);
   useEffect(() => {
     let alive = true, urls: string[] = [];
     photoFolder().then(async (f) => {
-      const list = f.state === "ok" ? await itemPhotos(f.dir, folder) : [];
+      if (f.state !== "ok") { if (alive) { setAsk(f); setPhotos([]); } return; }
+      const list = await itemPhotos(f.dir, folder);
       urls = list.map((p) => p.url);
-      if (alive) setPhotos(list); else urls.forEach(URL.revokeObjectURL);
+      if (alive) { setAsk(null); setPhotos(list); } else urls.forEach(URL.revokeObjectURL);
     }).catch(() => alive && setPhotos([]));
     return () => { alive = false; urls.forEach(URL.revokeObjectURL); };
-  }, [folder, item.status]);
+  }, [folder, item.status, reload]);
   if (photos === null) return null;
+  if (ask) return (
+    <div className={s.empty2}>
+      <span className={s.eic}><Camera className="w-[22px] h-[22px]" /></span>
+      <span className={s.et}>Photos folder not allowed</span>
+      <span className={s.sub}>Arc needs your OK to show the photos from OS Photos.</span>
+      <button className={s.btn} onClick={() => setAsking(true)}>Allow access</button>
+      {asking && <PhotoFolderDialog folder={ask} onClose={() => setAsking(false)} onReady={() => { setAsking(false); setReload((n) => n + 1); }} />}
+    </div>
+  );
   if (!photos.length) return (
     <div className={s.empty2}>
       <span className={s.eic}><Camera className="w-[22px] h-[22px]" /></span>
