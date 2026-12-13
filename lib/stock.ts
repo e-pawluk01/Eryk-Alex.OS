@@ -1005,7 +1005,7 @@ export async function setAiPhotos(itemId: string, names: string[]) {
  * Generate one item: reads its AI photos from OS Photos/<code> and sends them to the server, which writes each
  * platform's listing (and the SKU). `only` = Regenerate just these platforms. Returns the failed platforms.
  */
-export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle, only?: string[]): Promise<{ failed: string[]; done: boolean }> {
+export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle, only?: string[]): Promise<{ failed: string[]; done: boolean; errors: Record<string, string> }> {
   const folder = await dir.getDirectoryHandle(it.code).catch(() => null);
   if (!folder) throw new Error(`No photos for ${it.code}: sort them in the photo inbox first.`);
   const files: File[] = [];
@@ -1019,8 +1019,15 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
   const { data } = await supabase.auth.getSession();
   const res = await fetch("/api/stock/generate", { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: form });
   const out = await res.json().catch(() => null);
-  if (!res.ok || !out?.ok) throw new Error(out?.error || `Generate failed (${res.status})`);
-  return { failed: out.failed ?? [], done: !!out.done };
+  if (!res.ok || !out?.ok) {
+    // Say why in plain words (Eryk, 13 Dec).
+    if (out?.error) throw new Error(`${it.code}: ${out.error}`);
+    throw new Error(`${it.code}: ${res.status === 413 ? "the photos ticked for the AI are too big to send together (over 4.5 MB). Tick fewer, or smaller ones."
+      : res.status === 504 ? "the AI took too long (over 5 minutes). Try again, or tick fewer photos."
+      : res.status === 401 || res.status === 403 ? "you're signed out. Sign in again, then generate."
+      : `the server failed (status ${res.status}).`}`);
+  }
+  return { failed: out.failed ?? [], done: !!out.done, errors: (out.errors ?? {}) as Record<string, string> };
 }
 
 // ---------- upload (mockup: Upload → Uploaded) ----------
