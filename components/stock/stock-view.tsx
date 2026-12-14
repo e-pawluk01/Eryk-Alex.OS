@@ -26,7 +26,7 @@ function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, 
   if (it.status === "sold") { const x = data.sales.find((y) => y.item_id === it.id); return x ? <HowPill how={x.how_sold} bundle={x.bundle_code} short /> : null; }
   if (it.status === "prep") {
     // Only the jobs it needs (ticked at the check).
-    const jobs = ([["Steam", Wind, it.steam_done, it.needs_steam], ["Repair", Scissors, it.repair_done, it.needs_repair], ["Measure", Ruler, it.measure_done, it.needs_measure]] as const).filter((j) => j[3]);
+    const jobs = ([["Steam", Wind, it.steam_done, it.needs_steam], ["Alter", Scissors, it.repair_done, it.needs_repair], ["Measure", Ruler, it.measure_done, it.needs_measure]] as const).filter((j) => j[3]);
     return (
       <span className={s.jobi}>
         {jobs.map(([k, Icon, done]) => (
@@ -188,7 +188,7 @@ export function StockView() {
   const binView = bin && !q.trim();
   const ticks = filter === "Generate" && !q && !binView, noInfo = filter === "Orders" && !q.trim() && !binView;
   const list = q.trim()
-    ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
+    ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""} ${data?.batches.find((b) => b.id === it.batch_id)?.order_no ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
     : binView ? items.filter((it) => REMOVED.includes(it.status) && recentExit(it)).sort((a, b) => (b.exit_date ?? "").localeCompare(a.exit_date ?? ""))
     : items.filter((it) => inGroup(it, group) && (group.key !== "Sold" || recentSale(it)))
       .sort((a, b) => group.key === "Sold" ? (soldOn(b) ?? "").localeCompare(soldOn(a) ?? "") : 0);

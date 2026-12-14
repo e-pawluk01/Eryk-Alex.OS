@@ -38,6 +38,7 @@
 .r .nm .chip { flex: none; }
 /* "1 of 14": one width, and in the list pinned to the right of the name column, so every pill lines up (Eryk, 30 Nov) */
 .ppill { margin-left: 6px; min-width: 64px; justify-content: center; }
+.ppill.fr { min-width: 0; }
 .r .nm .ppill { margin-left: auto; padding-left: 9px; }
 .r .nm { padding-right: 28px; } /* room between the pill and Status (Eryk, 30 Nov) */
 .r .nmt { margin-right: 10px; }
@@ -108,7 +109,7 @@
 .ddm button { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--fg) !important; font-size: 13px; text-align: left; }
 .ddm button:hover { background: rgba(255,255,255,.08); }
 
-.jobs { display: flex; gap: 28px; }
+.jobs { display: flex; gap: 28px; align-items: center; }
 .tick { display: inline-flex; align-items: center; gap: 10px; background: none; border: 0; padding: 6px 0; color: var(--muted) !important; }
 .tick[aria-pressed="true"] { color: #fff !important; }
 .box { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid rgba(255,255,255,.25); display: grid; place-items: center; }
@@ -165,7 +166,7 @@
 .ov { display: flex; flex-direction: column; gap: 24px; }
 .irow { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--fg); }
 .irow > svg { color: var(--dim); flex: none; }
-.notes { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 150px; }
+.notes { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 240px; } /* bigger (Eryk, 14 Dec) */
 .notes textarea { flex: 1; resize: none; line-height: 1.5; background: rgba(255,255,255,.02); border-color: rgba(255,255,255,.06); font-family: inherit; }
 .strip { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: auto; flex: none; }
 .strip > div { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 6px; font-size: 13px; text-align: center; min-width: 0; }
@@ -448,3 +449,12 @@
 /* Settings → prompt → Format: placeholders as pills */
 .pfe { white-space: pre-wrap; flex: 1 1 0; min-height: 160px; overflow-y: auto; overflow-wrap: anywhere; outline: 0; }
 .tok { display: inline-block; line-height: 1.3; padding: 1px 8px; margin: 0 1px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--fg); font-size: 11.5px; user-select: all; }
+
+/* Tap the name to rename it (Eryk, 14 Dec) */
+.pnedit { cursor: text; border-radius: 6px; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; }
+.pnedit:hover { background: rgba(255,255,255,.05); }
+/* Prep: the faint pencil that adds or removes Steam / Alter, and its Add / Remove menu */
+.addj { width: 22px; height: 22px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--dim); opacity: .35; }
+.addj:hover, .addj[aria-expanded="true"] { opacity: .8; }
+.omenu .oml { padding: 6px 10px 2px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.omenu .omd { height: 1px; margin: 4px 6px; background: rgba(255,255,255,.08); }

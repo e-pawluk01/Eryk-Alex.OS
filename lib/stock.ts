@@ -61,8 +61,10 @@ export interface StockBatch {
   /** Fleek: a full refund back to the card (Eryk, 7 Dec). */
   refund_gbp: number | null;
   refund_on: string | null;
+  /** The order number (Eryk, 14 Dec): optional, several batches can share one. */
+  order_no: string | null;
 }
-const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs, shipping_yen, lost_refund_yen, lost_refund_gbp, lost_refund_on, refund_gbp, refund_on";
+const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs, shipping_yen, lost_refund_yen, lost_refund_gbp, lost_refund_on, refund_gbp, refund_on, order_no";
 
 export interface StockCategory {
   id: string;
@@ -119,6 +121,9 @@ export interface StockItem {
   payment_id: string | null;
   site_yen: number | null;
   order_ref: string | null;
+  /** Came free in the batch (Eryk, 14 Dec): £0, code like FL3-E1, takes no share of the costs. was_code: its paid code, to go back to. */
+  free: boolean;
+  was_code: string | null;
   pieces: number;
   piece: number;
   /** Generate: the photo file names ticked "for the AI" (empty = the first three), and when the AI started writing. */
@@ -273,7 +278,7 @@ export interface StockData {
 
 export async function loadStock(): Promise<StockData> {
   const [items, batches, categories, log, settings, payments, sales, listings, platforms, up] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, exit_reason, exit_note, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, exit_reason, exit_note, payment_id, site_yen, order_ref, pieces, piece, free, was_code, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
@@ -950,6 +955,89 @@ export async function setJobDone(it: StockItem, job: Job, done: boolean): Promis
   }).eq("id", it.id);
   if (error) throw error;
   return finished && it.status === "prep";
+}
+
+/**
+ * Prep: add or remove Steam or Alter on an item (Eryk, 14 Dec). Measure always stays. Removing the last job
+ * still to do finishes Prep (→ Photos). Returns true if it moved on.
+ */
+export async function setNeed(it: StockItem, job: "steam" | "repair", on: boolean): Promise<boolean> {
+  const need = { steam: it.needs_steam, repair: it.needs_repair, measure: it.needs_measure, [job]: on };
+  const done = { steam: it.steam_done, repair: it.repair_done, measure: it.measure_done, [job]: on ? false : it[`${job}_done`] };
+  const finished = !on && it.status === "prep" && (["steam", "repair", "measure"] as const).every((j) => !need[j] || done[j]);
+  const { error } = await supabase.from("stock_items").update({ [`needs_${job}`]: on, ...(on ? { [`${job}_done`]: false } : {}), ...(finished ? { status: "photos" } : {}) }).eq("id", it.id);
+  if (error) throw error;
+  return finished;
+}
+
+// ---------- free extras and order numbers (Eryk, 14 Dec; mockup v88–92) ----------
+
+const COST_COLS = ["paid", "non_gbp_fee", "purchase_fee", "wh_ship"] as const;
+
+/** Re-split an order's costs over its paid pieces (free ones get £0), renumber the pieces, and refresh landed costs. */
+async function resplitOrder(order: StockItem[], data: StockData) {
+  const paid = order.filter((i) => !i.free).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  const tot = Object.fromEntries(COST_COLS.map((c) => [c, order.reduce((a, i) => a + (i[c] ?? 0), 0)])) as Record<(typeof COST_COLS)[number], number>;
+  const siteYen = order.find((i) => i.site_yen != null)?.site_yen ?? null;
+  const shares = Object.fromEntries(COST_COLS.map((c) => [c, pennies(tot[c], paid.map(() => 1))])) as Record<(typeof COST_COLS)[number], number[]>;
+  const rows = new Map<string, Record<string, unknown>>();
+  for (const i of order.filter((x) => x.free)) rows.set(i.id, { paid: 0, non_gbp_fee: 0, purchase_fee: 0, wh_ship: i.wh_ship == null ? null : 0, pieces: 1, piece: 1, site_yen: siteYen == null ? null : 0 });
+  paid.forEach((i, k) => rows.set(i.id, { ...Object.fromEntries(COST_COLS.map((c) => [c, c === "wh_ship" && tot.wh_ship === 0 && i.wh_ship == null ? null : shares[c][k]])), pieces: paid.length, piece: k + 1, site_yen: siteYen }));
+  for (const [id, row] of rows) { const { error } = await supabase.from("stock_items").update(row).eq("id", id); if (error) throw error; }
+  // Already through the arrival check: their final cost and floor price follow the new split.
+  const b = data.batches.find((x) => x.id === order[0].batch_id);
+  if (b) {
+    const after = data.items.map((i) => (rows.has(i.id) ? { ...i, ...(rows.get(i.id) as Partial<StockItem>) } : i));
+    const costs = landedCosts(b, after, data.settings.floorMarkup);
+    for (const i of after.filter((x) => x.batch_id === b.id && x.item_cost != null)) {
+      const c = i.free ? { item_cost: 0, floor_price: 0 } : costs.get(i.id);
+      if (c) { const { error } = await supabase.from("stock_items").update(c).eq("id", i.id); if (error) throw error; }
+    }
+  }
+}
+
+/** The next free code in a batch: FL3-E1, FL3-E2... */
+const freeCode = (b: StockBatch, data: StockData, prefix: string) => {
+  const n = data.items.filter((i) => i.batch_id === b.id).map((i) => /-E(\d+)$/.exec(i.code)?.[1]).filter(Boolean).map(Number);
+  return `${prefix}E${(n.length ? Math.max(...n) : 0) + 1}`;
+};
+
+/** ⋯ → Mark as free / Mark as paid: one click either way. The order's total never changes; it's re-split over its paid pieces. */
+export async function setFree(it: StockItem, data: StockData, free: boolean): Promise<string> {
+  const b = data.batches.find((x) => x.id === it.batch_id);
+  if (!b) throw new Error("This item isn't in a batch.");
+  const prefix = it.code.replace(/E?\d+$/, "");
+  let code = it.code;
+  if (free) code = freeCode(b, data, prefix);
+  else if (it.was_code && !data.items.some((i) => i.code === it.was_code)) code = it.was_code;
+  else { const { data: c, error } = await supabase.rpc("stock_next_code", { prefix }); if (error || !c) throw new Error(error?.message || "Couldn't get a code."); code = String(c); }
+  const { error } = await supabase.from("stock_items").update({ free, code, was_code: free ? it.code : null }).eq("id", it.id);
+  if (error) throw error;
+  const me = { ...it, free, code };
+  const order = it.order_ref ? data.items.filter((i) => i.order_ref === it.order_ref).map((i) => (i.id === it.id ? me : i)) : [me];
+  await resplitOrder(order, data);
+  return code;
+}
+
+/** Batch ⋯ → Add free item: a new £0 item in the batch, found at the check. */
+export async function addFreeItem(b: StockBatch, data: StockData, name: string): Promise<string> {
+  const first = data.items.find((i) => i.batch_id === b.id);
+  if (!first) throw new Error("The batch has no items to copy from.");
+  const code = freeCode(b, data, first.code.replace(/E?\d+$/, ""));
+  const checked = b.status === "checked";
+  const { error } = await supabase.from("stock_items").insert({
+    code, source: first.source, batch_id: b.id, name: name.trim() || first.name, category_id: first.category_id, bought_on: first.bought_on,
+    free: true, paid: 0, non_gbp_fee: 0, purchase_fee: 0, pieces: 1, piece: 1, order_ref: crypto.randomUUID(),
+    ...(checked ? { status: "prep", needs_measure: true, item_cost: 0, floor_price: 0, date_added: today() } : { status: "to_check" }),
+  });
+  if (error) throw error;
+  return code;
+}
+
+/** A batch's order number (empty clears it). */
+export async function saveOrderNo(batchId: string, v: string) {
+  const { error } = await supabase.from("stock_batches").update({ order_no: v.trim() || null }).eq("id", batchId);
+  if (error) throw error;
 }
 
 /** Save measuring-form fields (size, condition, measurements, category, notes). */
