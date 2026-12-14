@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet, Pencil } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
-  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek, batchArchived, addFreeItem, saveOrderNo } from "@/lib/stock";
+  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek, batchArchived, addBatchItem, saveOrderNo } from "@/lib/stock";
 import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
@@ -126,7 +126,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
               <span className={s.owrap}>
                 <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
                 {menu && <span className={s.omenu} role="menu">
-                  {canFree && <button role="menuitem" onClick={() => { setMenu(false); setFreeOpen(true); }}>Add free item</button>}
+                  {canFree && <button role="menuitem" onClick={() => { setMenu(false); setFreeOpen(true); }}>Add item</button>}
                   {canRefund && <button role="menuitem" onClick={() => { setMenu(false); setFRefund(true); }}>Order refunded</button>}
                   {fleek && <button role="menuitem" onClick={() => { setMenu(false); setCkOpen(true); }}>Checkout fees</button>}
                   {canLose && <button role="menuitem" onClick={() => { setMenu(false); setLosing(true); }}>Mark as lost</button>}
@@ -218,7 +218,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
               <span className={s.lbl}>Items · {its.length - freeN}{freeN ? ` + ${freeN} free` : ""}</span>
               {its.map((i) => (
                 <button key={i.id} className={s.bitem} onClick={() => onOpenItem(i.id)}>
-                  <span className={s.mono}>{i.code}</span><span className={s.bn}>{i.name}<PiecePill item={i} /></span><StatusChip status={i.status} />
+                  <span className={s.mono}>{i.code}</span><span className={s.bn}>{i.name}{i.free && <PiecePill item={i} />}</span><StatusChip status={i.status} />
                 </button>
               ))}
             </div>
@@ -232,8 +232,8 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
       {fRefund && <FleekRefundDialog batch={batch} data={data} onClose={() => setFRefund(false)} onSaved={(msg) => { setFRefund(false); onChanged(msg); }} />}
       {losing && <LostDialog batch={batch} data={data} onClose={() => setLosing(false)} onSaved={(msg) => { setLosing(false); onChanged(msg); }} />}
       {ckOpen && <CheckoutFeesDialog batch={batch} data={data} onClose={() => setCkOpen(false)} onSaved={(msg) => { setCkOpen(false); onChanged(msg); }} />}
-      {freeOpen && <TextDialog title="Add free item" label="Name" initial={its[0]?.name ?? ""} button="Add" onClose={() => setFreeOpen(false)}
-        onSave={async (v) => { const code = await addFreeItem(batch, data, v); setFreeOpen(false); onChanged(`${code} added · Free`); }} />}
+      {freeOpen && <AddItemDialog initial={its.find((i) => !i.free)?.name ?? its[0]?.name ?? ""} onClose={() => setFreeOpen(false)}
+        onSave={async (v, free) => { const code = await addBatchItem(batch, data, v, free); setFreeOpen(false); onChanged(`${code} added${free ? " · Free" : ""}`); }} />}
       {ordOpen && <TextDialog title="Order no." label="Order no." initial={batch.order_no ?? ""} button="Save" onClose={() => setOrdOpen(false)}
         onSave={async (v) => { await saveOrderNo(batch.id, v); setOrdOpen(false); onChanged("Order no. saved"); }} />}
       {refunding && <OrderRefundedDialog batch={batch} data={data} onClose={() => setRefunding(false)} onSaved={(msg) => { setRefunding(false); onChanged(msg); }} />}
@@ -358,6 +358,30 @@ export function LostRefundDialog({ batch, data, onClose, onSaved }: { batch: Sto
           <button className={s.btn} style={{ flex: 1 }} disabled={saving} onClick={() => save(0)}>No refund</button>
           <button className={s.btnw} style={{ flex: 1 }} disabled={saving || !(money(v)! > 0)} onClick={() => save(money(v)!)}>Save</button>
         </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Batch ⋯ → Add item (mockup v94): a name, and Paid / Free as ticks. Paid joins the bundle (no price to type). */
+function AddItemDialog({ initial, onClose, onSave }: { initial: string; onClose: () => void; onSave: (v: string, free: boolean) => Promise<void> }) {
+  const [v, setV] = useState(initial), [free, setFree] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+  const go = async () => { if (saving) return; setSaving(true); setError(null); try { await onSave(v, free); } catch (e: any) { setError(e?.message || "Couldn't add it."); setSaving(false); } };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Add item">
+        <ModalHead title="Add item" onClose={onClose} />
+        <label className={s.fi}><span>Name</span><input className={s.inp} autoFocus aria-label="Name" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} /></label>
+        <div className={s.cbrow} role="radiogroup" aria-label="Paid or free">
+          {([["Paid", false], ["Free", true]] as const).map(([t, f]) => (
+            <button key={t} type="button" role="radio" aria-checked={free === f} aria-pressed={free === f} className={s.tick} onClick={() => setFree(f)}>{t}<span className={s.box} /></button>
+          ))}
+        </div>
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={saving} onClick={go}>Add</button>
       </div>
     </div>,
     document.body,

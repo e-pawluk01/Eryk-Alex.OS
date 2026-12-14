@@ -1020,17 +1020,26 @@ export async function setFree(it: StockItem, data: StockData, free: boolean): Pr
 }
 
 /** Batch ⋯ → Add free item: a new £0 item in the batch, found at the check. */
-export async function addFreeItem(b: StockBatch, data: StockData, name: string): Promise<string> {
-  const first = data.items.find((i) => i.batch_id === b.id);
+export async function addBatchItem(b: StockBatch, data: StockData, name: string, free: boolean): Promise<string> {
+  const its = data.items.filter((i) => i.batch_id === b.id), first = its.find((i) => !i.free) ?? its[0];
   if (!first) throw new Error("The batch has no items to copy from.");
-  const code = freeCode(b, data, first.code.replace(/E?\d+$/, ""));
-  const checked = b.status === "checked";
-  const { error } = await supabase.from("stock_items").insert({
+  const prefix = first.code.replace(/E?\d+$/, ""), checked = b.status === "checked";
+  let code: string;
+  if (free) code = freeCode(b, data, prefix);
+  else { const { data: c, error } = await supabase.rpc("stock_next_code", { prefix }); if (error || !c) throw new Error(error?.message || "Couldn't get a code."); code = String(c); }
+  // Paid (Eryk, 14 Dec): it joins the bundle, so no price to type; the order's total is re-split over one more piece below.
+  const row = {
     code, source: first.source, batch_id: b.id, name: name.trim() || first.name, category_id: first.category_id, bought_on: first.bought_on,
-    free: true, paid: 0, non_gbp_fee: 0, purchase_fee: 0, pieces: 1, piece: 1, order_ref: crypto.randomUUID(),
+    free, paid: 0, non_gbp_fee: 0, purchase_fee: 0, pieces: 1, piece: 1,
+    order_ref: free || !first.order_ref ? crypto.randomUUID() : first.order_ref, payment_id: free ? null : first.payment_id, site_yen: free ? null : first.site_yen,
     ...(checked ? { status: "prep", needs_measure: true, item_cost: 0, floor_price: 0, date_added: today() } : { status: "to_check" }),
-  });
+  };
+  const { data: made, error } = await supabase.from("stock_items").insert(row).select("id").single();
   if (error) throw error;
+  if (!free && first.order_ref) {
+    const me = { ...first, ...row, id: made.id, wh_ship: first.wh_ship == null ? null : 0 } as StockItem;
+    await resplitOrder([...data.items.filter((i) => i.order_ref === first.order_ref), me], { ...data, items: [...data.items, me] });
+  }
   return code;
 }
 
