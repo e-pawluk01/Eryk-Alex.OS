@@ -12,7 +12,7 @@ import { PhotoFolderDialog } from "./photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -37,6 +37,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const batch = item.batch_id ? data.batches.find((b) => b.id === item.batch_id) : undefined;
   const category = data.categories.find((c) => c.id === item.category_id)?.name;
   const isOrder = ["paid", "in_transit", "to_check"].includes(item.status);
+  // Mark as free / paid: on a batch item from Paid until Photos (Eryk, 14 Dec)
+  const canFree = !!item.batch_id && ["paid", "in_transit", "to_check", "prep", "photos"].includes(item.status);
   const [pop, setPop] = useState<null | "ready" | "kept">(null);
   const [sent, setSent] = useState<{ cost: number; to: string } | null>(null);
   const [editing, setEditing] = useState<EditField | null>(null);
@@ -156,17 +158,25 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
             {gen?.state === "generating" && <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 10 } as React.CSSProperties} role="status">Generating…</span>}
             {gen?.state === "failed" && <span className={cx(s.chip, s.bad)} style={{ marginLeft: 10 }} title={`${gen.failed.join(", ")} didn't generate`}>Failed</span>}
             <span style={{ flex: 1 }} />
-            {item.status === "paid" && item.order_ref && (
+            {((item.status === "paid" && item.order_ref) || canFree) && (
               <span className={s.owrap}>
                 <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
-                {menu && <span className={s.omenu} role="menu" style={{ left: "auto", right: 0 }}><button role="menuitem" onClick={() => { setMenu(false); setRefunding(true); }}>Order refunded</button></span>}
+                {menu && <span className={s.omenu} role="menu" style={{ left: "auto", right: 0 }}>
+                  {item.status === "paid" && item.order_ref && <button role="menuitem" onClick={() => { setMenu(false); setRefunding(true); }}>Order refunded</button>}
+                  {/* One click either way, no pop-up (Eryk, 14 Dec) */}
+                  {canFree && <button role="menuitem" onClick={async () => {
+                    setMenu(false);
+                    try { const code = await setFree(item, data, !item.free); onChanged(item.free ? `Back to ${code} · paid` : `Now ${code} · Free`); }
+                    catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
+                  }}>{item.free ? "Mark as paid" : "Mark as free"}</button>}
+                </span>}
               </span>
             )}
             <button className={s.x} onClick={onClose} aria-label="Close"><X className="w-5 h-5" /></button>
           </div>
         </div>
         <div className={s.sbody}>
-          <div className={s.ptop}><span className={s.pname}>{item.name}<PiecePill item={item} /></span>{headline}</div>
+          <div className={s.ptop}><span className={s.pname}><button type="button" className={s.pnedit} onClick={() => setEditing("name")} title="Tap to rename">{item.name}</button><PiecePill item={item} /></span>{headline}</div>
           <div className={s.liverow}>
             {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} />
               : sale ? <><span className={s.stl}>Sold:</span>{sale.platform_id && <span className={cx(s.pchip, s.on)} style={{ cursor: "default" }}>{pname(sale.platform_id)}</span>}<HowPill how={sale.how_sold} bundle={sale.bundle_code} /></>
@@ -237,7 +247,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
               ) : (
                 <label className={s.notes}>
                   <span className={s.lbl}>Notes</span>
-                  <textarea className={s.inp} rows={3} aria-label="Notes" value={notes}
+                  <textarea className={s.inp} rows={8} aria-label="Notes" value={notes}
                     onChange={(e) => setNotes(e.target.value)} onBlur={saveNotesIfChanged} />
                 </label>
               )}
@@ -506,9 +516,38 @@ function Dropdown({ label, value, options, onPick }: { label: string; value: str
 
 const JOBS: { key: Job; label: string; Icon: typeof Wind }[] = [
   { key: "steam", label: "Steam", Icon: Wind },
-  { key: "repair", label: "Repair", Icon: Scissors },
+  { key: "repair", label: "Alter", Icon: Scissors },
   { key: "measure", label: "Measure", Icon: Ruler },
 ];
+
+/** Prep: a faint pencil to add or remove Steam / Alter; Measure always stays (Eryk, 14 Dec; mockup v91–92). */
+function StepMenu({ item, onChanged }: { item: StockItem; onChanged: (msg?: string) => void }) {
+  const [open, setOpen] = useState(false), ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", off);
+    return () => document.removeEventListener("mousedown", off);
+  }, [open]);
+  const opts = JOBS.filter((j) => j.key !== "measure") as { key: "steam" | "repair"; label: string }[];
+  const has = (k: "steam" | "repair") => (k === "steam" ? item.needs_steam : item.needs_repair);
+  const add = opts.filter((j) => !has(j.key)), rm = opts.filter((j) => has(j.key));
+  const go = async (k: "steam" | "repair", on: boolean, label: string) => {
+    setOpen(false);
+    try { const moved = await setNeed(item, k, on); onChanged(moved ? "Prep done. Moved to Photos" : `${label} ${on ? "added" : "removed"}`); }
+    catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
+  };
+  return (
+    <span className={s.owrap} ref={ref}>
+      <button type="button" className={s.addj} onClick={() => setOpen((o) => !o)} aria-label="Change steps" title="Add or remove a step" aria-expanded={open}><Pencil className="w-3 h-3" /></button>
+      {open && <span className={s.omenu} role="menu" style={{ left: 0, right: "auto" }}>
+        {add.length > 0 && <><span className={s.oml}>Add</span>{add.map((j) => <button key={j.key} role="menuitem" onClick={() => go(j.key, true, j.label)}>{j.label}</button>)}</>}
+        {add.length > 0 && rm.length > 0 && <span className={s.omd} />}
+        {rm.length > 0 && <><span className={s.oml}>Remove</span>{rm.map((j) => <button key={j.key} role="menuitem" onClick={() => go(j.key, false, j.label)}>{j.label}</button>)}</>}
+      </span>}
+    </span>
+  );
+}
 
 /** Prep (mockup actionFor 'Prep'): tick each job when it's done, and the measuring form under them. */
 function PrepForm({ item, data, notes, setNotes, saveNotes, onChanged }: {
@@ -537,6 +576,7 @@ function PrepForm({ item, data, notes, setNotes, saveNotes, onChanged }: {
             <Icon className="w-[18px] h-[18px]" strokeWidth={2} /><span className={s.box} />
           </button>
         ))}
+        <StepMenu item={item} onChanged={onChanged} />
       </div>
       <div className={s.mform}>
         <div className={s.g2}>
@@ -560,7 +600,7 @@ function PrepForm({ item, data, notes, setNotes, saveNotes, onChanged }: {
             ))}
           </div>
         )}
-        <textarea className={s.inp} rows={2} placeholder="Notes" aria-label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} />
+        <textarea className={s.inp} rows={5} placeholder="Notes" aria-label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={saveNotes} />
       </div>
     </div>
   );
