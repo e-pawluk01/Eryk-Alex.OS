@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { StockData, photosDone, photosUndone } from "@/lib/stock";
-import { FolderState, InboxPhoto, chooseFolder, readInbox, sortGroups, unsortPhoto } from "@/lib/photos";
+import { FolderState, InboxPhoto, allowFolder, chooseFolder, readInbox, sortGroups, unsortPhoto } from "@/lib/photos";
 import { Select } from "@/components/ui/select";
 import { ModalHead, cx } from "./ui";
 import s from "./stock.module.css";
@@ -21,19 +21,23 @@ function useEscape(onClose: () => void) {
 }
 
 /** First time: choose the OS Photos folder. Later, if Arc forgets: one click to allow it again. */
-export function PhotoFolderDialog({ onClose, onReady }: {
+export function PhotoFolderDialog({ folder, onClose, onReady }: {
   folder: FolderState; onClose: () => void; onReady: (dir: Dir) => void;
 }) {
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
-  // One click, one browser window: the folder picker (it opens in OS Photos). Arc's own "allow" prompt hung and
-  // then blocked the picker ("File picker already active"), so it's no longer used (Eryk, 13 Dec).
+  // A remembered folder: ask the browser itself from this click, so its prompt (with "Allow on every visit") opens in
+  // this window. In Dia it otherwise popped up detached and couldn't be clicked (Eryk, 15 Dec). If it says no, the picker.
   useEscape(onClose);
   const go = async () => {
     if (busy) return;
     setError(null); setBusy(true);
-    try { onReady(await chooseFolder()); }
+    try {
+      if (folder.state === "ask" && await allowFolder(folder.dir).catch(() => false)) return onReady(folder.dir);
+      onReady(await chooseFolder());
+    }
     catch (e: any) {
       if (e?.name === "AbortError") return;
+      if (e?.name === "SecurityError") return setError("Press Choose folder again.");
       // A folder window from an earlier click is still open, maybe behind Arc (Eryk, 15 Dec).
       setError(/already active/i.test(e?.message ?? "") ? "A folder window is already open. Close it, then try again." : e?.message || "Couldn't open the folder.");
     }
