@@ -26,7 +26,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   /** Something was saved: refresh, and show the message if there is one. */
   onChanged: (msg?: string) => void;
   /** Opens the photo inbox (Photos items). */
-  onOpenInbox?: () => void;
+  onOpenInbox?: (itemId?: string) => void;
   /** Generate: generate this item (regen = only its failed platforms). */
   onGenerate?: (regen: boolean) => void;
 }) {
@@ -314,7 +314,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         {item.status === "photos" && onOpenInbox && (
           <div className={s.foot}>
             {trash}<span style={{ flex: 1 }} />
-            <button className={s.ib} onClick={onOpenInbox} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
+            <button className={s.ib} onClick={() => onOpenInbox(item.id)} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
           </div>
         )}
         {gen && gen.state !== "generating" && onGenerate && (

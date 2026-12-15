@@ -102,7 +102,9 @@ export function StockView() {
   // Photos: the OS Photos folder (chosen once; Arc may ask to allow it again), and the open inbox.
   const [folderAsk, setFolderAsk] = useState<FolderState | null>(null);
   const [inboxDir, setInboxDir] = useState<FileSystemDirectoryHandle | null>(null);
-  const openInbox = async () => {
+  const [inboxPre, setInboxPre] = useState<string | undefined>(); // opened from an item: that item is picked already
+  const openInbox = async (itemId?: string) => {
+    setInboxPre(itemId);
     const f = await photoFolder();
     if (f.state === "ok") setInboxDir(f.dir); else setFolderAsk(f);
   };
@@ -218,7 +220,7 @@ export function StockView() {
       {filter === "Photos" && !q && !bin && data && (
         <div className={s.ctx}>
           <p>{items.filter((it) => it.status === "photos").length} items waiting</p>
-          <button className={s.ib} onClick={openInbox} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
+          <button className={s.ib} onClick={() => openInbox()} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
         </div>
       )}
 
@@ -337,7 +339,7 @@ export function StockView() {
         <PhotoFolderDialog folder={folderAsk} onClose={() => setFolderAsk(null)} onReady={(dir) => { setFolderAsk(null); setInboxDir(dir); }} />
       )}
       {data && inboxDir && (
-        <PhotoInbox dir={inboxDir} data={data} onClose={() => setInboxDir(null)} onSorted={(msg) => { setInboxDir(null); setToast(msg); refresh(); }} />
+        <PhotoInbox dir={inboxDir} data={data} preItemId={inboxPre} onClose={() => setInboxDir(null)} onSorted={(msg) => { setInboxDir(null); setToast(msg); refresh(); }} />
       )}
 
       {adding && data && (

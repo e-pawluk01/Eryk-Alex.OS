@@ -1,11 +1,11 @@
 "use client";
 
 // The Photos stage pop-ups (mockup v129): the one-time "Photo folder" choice, and the photo inbox
-// (groups by time taken, Split, pick the item per group, Sort into OS Photos/<code> as JPGs).
-import { useEffect, useState } from "react";
+// (tick an item's photos, pick the item, Create: into OS Photos/<code> as JPGs).
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { StockData, photosDone } from "@/lib/stock";
-import { FolderState, InboxPhoto, chooseFolder, readInbox, groupByTime, sortGroups } from "@/lib/photos";
+import { StockData, photosDone, photosUndone } from "@/lib/stock";
+import { FolderState, InboxPhoto, chooseFolder, readInbox, sortGroups, unsortPhoto } from "@/lib/photos";
 import { Select } from "@/components/ui/select";
 import { ModalHead, cx } from "./ui";
 import s from "./stock.module.css";
@@ -50,110 +50,138 @@ export function PhotoFolderDialog({ folder, onClose, onReady }: {
   );
 }
 
-/** The photo inbox: the photos loose in OS Photos, grouped by when the photos were taken. One fixed size; groups scroll inside. */
-export function PhotoInbox({ dir, data, onClose, onSorted }: {
-  dir: Dir; data: StockData; onClose: () => void; onSorted: (msg: string) => void;
+type Tile = { itemId: string; code: string; name: string; photos: { file: string; url: string; was: InboxPhoto }[] };
+
+/**
+ * The photo inbox, in the style of Eryk's photo-pipeline (15 Dec; mockup): one grid of the photos loose in OS Photos.
+ * Tick an item's photos, pick the item in the bar, Create: they're saved into OS Photos/<code> straight away and become
+ * that item's tile at the front. Open a tile to take a photo back out, or add more. Opened from an item, it's picked already.
+ */
+export function PhotoInbox({ dir, data, preItemId, onClose, onSorted }: {
+  dir: Dir; data: StockData; preItemId?: string; onClose: () => void; onSorted: (msg: string) => void;
 }) {
-  const [photos, setPhotos] = useState<InboxPhoto[] | null>(null);
+  const [loose, setLoose] = useState<InboxPhoto[] | null>(null);
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
-  const [groups, setGroups] = useState<InboxPhoto[][]>([]);
-  const [pickFor, setPickFor] = useState<Record<number, string>>({});
-  const [splitting, setSplitting] = useState<number | null>(null);
-  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [tiles, setTiles] = useState<Tile[]>([]);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [itemId, setItemId] = useState(preItemId ?? "");
+  const [open, setOpen] = useState<number | null>(null);     // the tile being looked at
+  const [adding, setAdding] = useState<number | null>(null); // ticking more photos for this tile
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEscape(onClose);
+  const urls = useRef<string[]>([]);
 
-  const waiting = data.items.filter((i) => i.status === "photos").sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  // Closing after saving anything refreshes the list (the items moved on to Generate).
+  const close = () => (tiles.length ? onSorted(`Photos saved for ${tiles.length} item${tiles.length === 1 ? "" : "s"}`) : onClose());
+  useEscape(close);
 
   useEffect(() => {
     let alive = true;
     readInbox(dir, (d, t) => alive && setProgress([d, t]))
-      .then((p) => {
-        if (!alive) return;
-        setPhotos(p);
-        const g = groupByTime(p);
-        setGroups(g);
-        // Start each group on the next item waiting for photos, in code order.
-        setPickFor(Object.fromEntries(g.map((_, i) => [i, waiting[i]?.id ?? ""])));
-      })
+      .then((p) => { if (alive) { urls.current.push(...p.map((x) => x.url)); setLoose(p); } })
       .catch((e) => alive && setError(e?.message || "Couldn't read OS Photos."));
     return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dir]);
-  useEffect(() => () => photos?.forEach((p) => URL.revokeObjectURL(p.url)), [photos]);
+  useEffect(() => () => urls.current.forEach((u) => URL.revokeObjectURL(u)), []);
 
-  // Split: the ticked photos become a new group right after this one.
-  const splitGo = (gi: number) => {
-    const g = groups[gi];
-    const stay = g.filter((p) => !ticked.has(p.name)), move = g.filter((p) => ticked.has(p.name));
-    if (!stay.length || !move.length) return;
-    const next = [...groups.slice(0, gi), stay, move, ...groups.slice(gi + 1)];
-    const picks: Record<number, string> = {};
-    next.forEach((_, i) => { picks[i] = i <= gi ? pickFor[i] ?? "" : i === gi + 1 ? "" : pickFor[i - 1] ?? ""; });
-    setGroups(next); setPickFor(picks); setSplitting(null); setTicked(new Set());
+  const used = new Set(tiles.map((t) => t.itemId));
+  const waiting = data.items.filter((i) => i.status === "photos" && !used.has(i.id))
+    .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  const toggle = (name: string) => setSel((x) => { const n = new Set(x); n.has(name) ? n.delete(name) : n.add(name); return n; });
+  const run = async (job: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true); setError(null);
+    try { await job(); } catch (e: any) { setError(e?.message || "Couldn't save the photos."); }
+    finally { setBusy(false); }
   };
 
-  const ready = groups.length > 0 && groups.every((_, i) => pickFor[i]);
-  const sort = async () => {
-    if (!ready || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const byId = new Map(data.items.map((i) => [i.id, i]));
-      await sortGroups(dir, groups.map((g, i) => ({ folder: byId.get(pickFor[i])!.code, photos: g })));
-      await photosDone([...new Set(Object.values(pickFor))]);
-      onSorted(`Sorted ${groups.length} group${groups.length === 1 ? "" : "s"}`);
-    } catch (e: any) {
-      setError(e?.message || "Couldn't sort them.");
-      setBusy(false);
-    }
-  };
+  // Create (or Add to a tile): save the ticked photos into the item's folder now.
+  const save = (t: { itemId: string; code: string; name: string }, into: number | null) => run(async () => {
+    const picked = (loose ?? []).filter((p) => sel.has(p.name));
+    const [names] = await sortGroups(dir, [{ folder: t.code, photos: picked }]);
+    if (into === null) await photosDone([t.itemId]);
+    const added = picked.map((p, i) => ({ file: names[i], url: p.url, was: p }));
+    setLoose((l) => (l ?? []).filter((p) => !sel.has(p.name)));
+    setTiles((ts) => into === null ? [...ts, { ...t, photos: added }] : ts.map((x, i) => (i === into ? { ...x, photos: [...x.photos, ...added] } : x)));
+    setSel(new Set());
+    if (into === null) setItemId(""); else { setAdding(null); setOpen(into); }
+  });
+  const create = () => { const it = data.items.find((i) => i.id === itemId); if (it && sel.size) save({ itemId: it.id, code: it.code, name: it.name }, null); };
+
+  // Take a photo back out of a tile: back loose into OS Photos. The last one out sends the item back to Photos.
+  const takeOut = (ti: number, file: string) => run(async () => {
+    const t = tiles[ti], ph = t.photos.find((p) => p.file === file)!;
+    const name = await unsortPhoto(dir, t.code, file, ph.was.name);
+    const left = t.photos.filter((p) => p.file !== file);
+    if (!left.length) await photosUndone(t.itemId);
+    setLoose((l) => [...(l ?? []), { ...ph.was, name }].sort((a, b) => a.taken - b.taken || a.name.localeCompare(b.name)));
+    setTiles((ts) => (left.length ? ts.map((x, i) => (i === ti ? { ...x, photos: left } : x)) : ts.filter((_, i) => i !== ti)));
+    if (!left.length) setOpen(null);
+  });
+
+  const tile = open !== null ? tiles[open] : null, add = adding !== null ? tiles[adding] : null;
+  const n = sel.size, count = loose?.length ?? 0;
+  const title = tile ? `${tile.code} · ${tile.name}` : add ? `Add photos to ${add.code}` : `Photo inbox${loose ? ` · ${count} photo${count === 1 ? "" : "s"}` : ""}`;
 
   return createPortal(
     <div className={s.root}>
-      <div className={s.scrim} onClick={onClose} />
+      <div className={s.scrim} onClick={close} />
       <div className={cx(s.modal, s.gapsm, s.wide, s.chkm)} role="dialog" aria-modal="true" aria-label="Photo inbox">
-        <ModalHead title={`Photo inbox${photos ? ` · ${photos.length} photo${photos.length === 1 ? "" : "s"}` : ""}`} onClose={onClose} />
-        <div className={cx(s.inbox, s.fill)}>
-          {!photos ? (
-            <div className={s.center}><span className={s.sub}>{progress[1] ? `Reading photos · ${progress[0]} of ${progress[1]}` : "Reading photos"}</span></div>
-          ) : !photos.length ? (
-            <div className={s.center}><span className={s.sub}>No photos to sort</span></div>
-          ) : groups.map((g, gi) => {
-            const sp = splitting === gi, n = ticked.size, ok = n > 0 && n < g.length;
-            return (
-              <div key={gi} className={s.igroup}>
-                <div className={s.lrow}>
-                  <span className={s.lbl}>{sp ? `Tick the other item’s photos · ${n} ticked` : `Group ${gi + 1} · ${g.length} photo${g.length === 1 ? "" : "s"}`}</span>
-                  {sp ? (
-                    <span style={{ display: "flex", gap: 8 }}>
-                      <button className={cx(s.btn, s.sm)} onClick={() => { setSplitting(null); setTicked(new Set()); }}>Cancel</button>
-                      <button className={cx(s.btn, s.sm)} disabled={!ok} onClick={() => splitGo(gi)}>New group</button>
-                    </span>
-                  ) : g.length > 1 ? <button className={cx(s.btn, s.sm)} onClick={() => { setSplitting(gi); setTicked(new Set()); }}>Split</button> : null}
-                </div>
-                <div className={cx(s.pgrid, s.five)}>
-                  {g.map((p) => sp ? (
-                    <button key={p.name} className={cx(s.pimg, s.pick, ticked.has(p.name) && s.pk)} aria-pressed={ticked.has(p.name)} aria-label={p.name}
-                      onClick={() => setTicked((t) => { const x = new Set(t); x.has(p.name) ? x.delete(p.name) : x.add(p.name); return x; })}>
+        <ModalHead title={title} onClose={close} />
+        {tile ? (<>
+          <div className={s.lrow}>
+            <span className={s.lbl}>{tile.photos.length} photo{tile.photos.length === 1 ? "" : "s"}</span>
+            <button className={cx(s.btn, s.sm)} onClick={() => setOpen(null)}>Back</button>
+          </div>
+          <div className={s.fill}>
+            <div className={cx(s.pgrid, s.five)}>
+              {tile.photos.map((p) => (
+                <span key={p.file} className={s.pimg}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={p.url} alt="" />
+                  <button className={s.ibx} disabled={busy} onClick={() => takeOut(open!, p.file)} aria-label={`Take ${p.file} out`}>✕</button>
+                </span>
+              ))}
+            </div>
+          </div>
+          {error && <div className={s.err}>{error}</div>}
+          <button className={s.btnw} disabled={!count || busy} onClick={() => { setSel(new Set()); setAdding(open); setOpen(null); }}>Add photos</button>
+        </>) : (<>
+          <div className={s.fill}>
+            {!loose ? (
+              <div className={s.center} style={{ height: "100%" }}><span className={s.sub}>{progress[1] ? `Reading photos · ${progress[0]} of ${progress[1]}` : "Reading photos"}</span></div>
+            ) : (
+              <div className={cx(s.pgrid, s.five)}>
+                {!add && tiles.map((t, i) => (
+                  <button key={t.itemId} className={cx(s.pimg, s.ibt)} onClick={() => setOpen(i)} aria-label={`${t.code}, ${t.photos.length} photos`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={t.photos[0].url} alt="" />
+                    <span className={s.ibc}>{t.photos.length}</span>
+                    <span className={s.ibn}><b>{t.code}</b><span>{t.name}</span></span>
+                  </button>
+                ))}
+                {loose.map((p) => {
+                  const on = sel.has(p.name);
+                  return (
+                    <button key={p.name} className={cx(s.pimg, s.ibp, on ? s.ibOn : n > 0 && s.ibDim)} aria-pressed={on} aria-label={p.name} onClick={() => toggle(p.name)}>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={p.url} alt="" /><span className={s.box} />
+                      <img src={p.url} alt="" /><span className={s.ibk} />
                     </button>
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <span key={p.name} className={s.pimg} title={p.name}><img src={p.url} alt="" /></span>
-                  ))}
-                </div>
-                <Select value={pickFor[gi] ?? ""} onChange={(v) => setPickFor((x) => ({ ...x, [gi]: v }))} placeholder="Which item?"
-                  aria-label={`Item for group ${gi + 1}`} className={s.inp}
-                  options={waiting.map((i) => ({ value: i.id, label: `${i.code} · ${i.name}` }))} />
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
-        {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} disabled={!ready || busy} onClick={sort}>{busy ? "Sorting" : groups.length ? `Sort ${groups.length} group${groups.length === 1 ? "" : "s"}` : "Sort"}</button>
+            )}
+            {loose && !count && <div className={s.center} style={{ padding: "40px 0" }}><span className={s.sub}>No photos to sort</span></div>}
+          </div>
+          {error && <div className={s.err}>{error}</div>}
+          <div className={s.ibbar}>
+            {add ? <button className={s.btn} disabled={busy} onClick={() => { setSel(new Set()); setAdding(null); }}>Cancel</button>
+              : <Select value={itemId} onChange={setItemId} placeholder="Which item?" aria-label="Which item?" className={s.inp}
+                  options={waiting.map((i) => ({ value: i.id, label: `${i.code} · ${i.name}` }))} />}
+            <button className={s.btnw} disabled={!n || busy || (!add && !itemId)}
+              onClick={() => (add ? save(add, adding) : create())}>{add ? `Add to ${add.code}` : "Create"}</button>
+          </div>
+        </>)}
       </div>
     </div>,
     document.body,

@@ -113,20 +113,45 @@ export function groupByTime(photos: InboxPhoto[], gapMin = 3): InboxPhoto[][] {
 
 // ---------- sorting into item folders ----------
 
-/** Saves each group into OS Photos/<folder> as <folder>-01.jpg, -02.jpg… (after any already there), then removes the loose originals. */
-export async function sortGroups(dir: Dir, groups: { folder: string; photos: InboxPhoto[] }[]) {
+/** Saves each group into OS Photos/<folder> as <folder>-01.jpg, -02.jpg… (after the highest number already there), then
+ *  removes the loose originals. Returns the file names written, per group. */
+export async function sortGroups(dir: Dir, groups: { folder: string; photos: InboxPhoto[] }[]): Promise<string[][]> {
+  const written: string[][] = [];
   for (const g of groups) {
     const itemDir = await dir.getDirectoryHandle(g.folder, { create: true });
-    let n = 0;
-    for await (const [name] of (itemDir as any).entries() as AsyncIterable<[string, FileSystemHandle]>) if (/\.jpe?g$/i.test(name)) n++;
+    let n = 0; // next number after the highest, so a photo taken out never leaves a gap that gets overwritten
+    for await (const [name] of (itemDir as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
+      const m = name.match(/-(\d+)\.jpe?g$/i);
+      if (m) n = Math.max(n, +m[1]);
+    }
+    const names: string[] = [];
     for (const p of g.photos) {
-      const file = await itemDir.getFileHandle(`${g.folder}-${String(++n).padStart(2, "0")}.jpg`, { create: true });
+      const name = `${g.folder}-${String(++n).padStart(2, "0")}.jpg`;
+      const file = await itemDir.getFileHandle(name, { create: true });
       const w = await (file as any).createWritable();
       await w.write(p.jpg);
       await w.close();
       await dir.removeEntry(p.name);
+      names.push(name);
     }
+    written.push(names);
   }
+  return written;
+}
+
+/** Takes one photo back out of an item's folder: it goes back loose into OS Photos (as a JPG) and leaves the folder.
+ *  Returns its new loose name. */
+export async function unsortPhoto(dir: Dir, folder: string, file: string, wasName: string): Promise<string> {
+  const itemDir = await dir.getDirectoryHandle(folder);
+  const blob = await (await itemDir.getFileHandle(file)).getFile();
+  const base = wasName.replace(/\.[^.]+$/, "");
+  let name = `${base}.jpg`;
+  for (let i = 2; await dir.getFileHandle(name).then(() => true, () => false); i++) name = `${base}-${i}.jpg`;
+  const w = await (await dir.getFileHandle(name, { create: true }) as any).createWritable();
+  await w.write(blob);
+  await w.close();
+  await itemDir.removeEntry(file);
+  return name;
 }
 
 /** The JPGs in an item's folder, in order (for its Photos tab). Empty if the folder isn't there. */
