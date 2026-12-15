@@ -1,6 +1,7 @@
 // The Photos stage (Eryk, 26 Nov; mockup v129). The app runs in Arc (Chromium) and works directly in the
-// OS Photos folder on the Mac (dev/apps/OS Photos): photos are dragged into OS Photos/Inbox, grouped by
+// OS Photos folder on the Mac (Desktop/OS Photos): photos are dropped loose into OS Photos, grouped by
 // when they were taken, and sorted into OS Photos/<item code> as JPGs. Nothing is uploaded anywhere.
+// No Inbox folder (Eryk, 15 Dec): any photo loose in OS Photos is unsorted; the item folders are skipped.
 // Browser only. The folder is chosen once and remembered (IndexedDB); Arc may ask to allow it again.
 
 type Dir = FileSystemDirectoryHandle;
@@ -30,13 +31,16 @@ export async function photoFolder(): Promise<FolderState> {
   const dir = await idb<Dir | undefined>("readonly", (s) => s.get(KEY)).catch(() => undefined);
   if (!dir) return { state: "none" };
   const p: Perm = await (dir as any).queryPermission(PERM);
-  return p === "granted" ? { state: "ok", dir } : { state: "ask", dir };
+  if (p !== "granted") return { state: "ask", dir };
+  // The folder was moved or renamed (Eryk moved it to the Desktop, 15 Dec): ask for it again instead of failing later.
+  try { await (dir as any).values().next(); }
+  catch (e: any) { if (e?.name === "NotFoundError") return { state: "none" }; throw e; }
+  return { state: "ok", dir };
 }
 
-/** First time: pick OS Photos (must be called from a click). Makes Inbox inside it if it's missing. */
+/** First time: pick OS Photos (must be called from a click). */
 export async function chooseFolder(): Promise<Dir> {
   const dir: Dir = await (window as any).showDirectoryPicker({ id: "os-photos", mode: "readwrite" });
-  await dir.getDirectoryHandle("Inbox", { create: true });
   await idb("readwrite", (s) => s.put(dir, KEY));
   return dir;
 }
@@ -48,10 +52,10 @@ export async function allowFolder(dir: Dir): Promise<boolean> {
 
 export const photosSupported = () => typeof window !== "undefined" && "showDirectoryPicker" in window;
 
-// ---------- reading the Inbox ----------
+// ---------- reading the unsorted photos ----------
 
 export interface InboxPhoto {
-  name: string;   // file name in Inbox
+  name: string;   // file name, loose in OS Photos
   taken: number;  // when it was taken (ms), from the photo itself, else the file date
   jpg: Blob;      // what gets saved: HEIC, PNG and WebP converted to JPG (quality 95%), JPGs as they are
   url: string;    // for showing it
@@ -72,11 +76,10 @@ async function toJpg(f: File): Promise<Blob> {
   return new Promise((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error(`Couldn't convert ${f.name}`))), "image/jpeg", 0.95));
 }
 
-/** Reads every photo in OS Photos/Inbox, oldest first. `onProgress` gets (done, total). */
+/** Reads every photo loose in OS Photos (not the item folders), oldest first. `onProgress` gets (done, total). */
 export async function readInbox(dir: Dir, onProgress?: (done: number, total: number) => void): Promise<InboxPhoto[]> {
-  const inbox = await dir.getDirectoryHandle("Inbox", { create: true });
   const files: File[] = [];
-  for await (const [name, h] of (inbox as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
+  for await (const [name, h] of (dir as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
     if (h.kind === "file" && IMAGE.test(name) && !name.startsWith(".")) files.push(await (h as FileSystemFileHandle).getFile());
   }
   const [{ heicTo }, exifr] = await Promise.all([import("heic-to/next"), import("exifr")]);
@@ -110,9 +113,8 @@ export function groupByTime(photos: InboxPhoto[], gapMin = 3): InboxPhoto[][] {
 
 // ---------- sorting into item folders ----------
 
-/** Saves each group into OS Photos/<folder> as <folder>-01.jpg, -02.jpg… (after any already there), then removes the originals from Inbox. */
+/** Saves each group into OS Photos/<folder> as <folder>-01.jpg, -02.jpg… (after any already there), then removes the loose originals. */
 export async function sortGroups(dir: Dir, groups: { folder: string; photos: InboxPhoto[] }[]) {
-  const inbox = await dir.getDirectoryHandle("Inbox", { create: true });
   for (const g of groups) {
     const itemDir = await dir.getDirectoryHandle(g.folder, { create: true });
     let n = 0;
@@ -122,7 +124,7 @@ export async function sortGroups(dir: Dir, groups: { folder: string; photos: Inb
       const w = await (file as any).createWritable();
       await w.write(p.jpg);
       await w.close();
-      await inbox.removeEntry(p.name);
+      await dir.removeEntry(p.name);
     }
   }
 }
