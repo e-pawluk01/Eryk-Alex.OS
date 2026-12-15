@@ -21,19 +21,22 @@ function useEscape(onClose: () => void) {
 }
 
 /** First time: choose the OS Photos folder. Later, if Arc forgets: one click to allow it again. */
-export function PhotoFolderDialog({ folder, onClose, onReady }: {
+export function PhotoFolderDialog({ onClose, onReady }: {
   folder: FolderState; onClose: () => void; onReady: (dir: Dir) => void;
 }) {
   const [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false);
   // One click, one browser window: the folder picker (it opens in OS Photos). Arc's own "allow" prompt hung and
   // then blocked the picker ("File picker already active"), so it's no longer used (Eryk, 13 Dec).
-  const pick = true, first = folder.state === "none";
   useEscape(onClose);
   const go = async () => {
     if (busy) return;
     setError(null); setBusy(true);
     try { onReady(await chooseFolder()); }
-    catch (e: any) { if (e?.name !== "AbortError") setError(e?.message || "Couldn't open the folder."); }
+    catch (e: any) {
+      if (e?.name === "AbortError") return;
+      // A folder window from an earlier click is still open, maybe behind Arc (Eryk, 15 Dec).
+      setError(/already active/i.test(e?.message ?? "") ? "A folder window is already open. Close it, then try again." : e?.message || "Couldn't open the folder.");
+    }
     finally { setBusy(false); }
   };
   return createPortal(
@@ -41,9 +44,8 @@ export function PhotoFolderDialog({ folder, onClose, onReady }: {
       <div className={s.scrim} onClick={onClose} />
       <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Photo folder">
         <ModalHead title="Photo folder" onClose={onClose} />
-        <span className={s.sub}>{first ? "Choose the OS Photos folder. The app remembers it." : "Pick OS Photos again so Arc lets the app read it."}</span>
         {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} onClick={go}>{pick ? "Choose folder" : "Allow access"}</button>
+        <button className={s.btnw} onClick={go}>Choose folder</button>
       </div>
     </div>,
     document.body,

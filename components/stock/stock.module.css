@@ -209,6 +209,8 @@
 .foot > * { pointer-events: auto; }
 .foot .btn { flex: 1; background: #171717; border: 1px solid rgba(255,255,255,.18); color: #fff !important; backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); box-shadow: 0 10px 30px rgba(0,0,0,.5); display: grid; place-items: center; text-decoration: none; }
 .foot .btn:hover { background: #262626; } /* solid, not see-through (Eryk, 25 Nov) */
+.foot .ib { background: #171717; border-color: rgba(255,255,255,.18); color: #fff !important; backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.foot .ib:hover { background: #262626; } /* the icon buttons match (Eryk, 15 Dec) */
 
 /* "Shipped 25 Nov"-style fields in the Ship pop-up: label inside the box */
 .fi { display: flex; align-items: center; gap: 10px; min-width: 0; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 8px; padding: 0 10px; cursor: text; }
@@ -465,9 +467,8 @@
 .pfe { white-space: pre-wrap; flex: 1 1 0; min-height: 160px; overflow-y: auto; overflow-wrap: anywhere; outline: 0; }
 .tok { display: inline-block; line-height: 1.3; padding: 1px 8px; margin: 0 1px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--fg); font-size: 11.5px; user-select: all; }
 
-/* Tap the name to rename it (Eryk, 14 Dec) */
-.pnedit { cursor: text; border-radius: 6px; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; }
-.pnedit:hover { background: rgba(255,255,255,.05); }
+/* Click into the name and type (Eryk, 15 Dec: no grey box, no pop-up) */
+.pnin { cursor: text; outline: 0; }
 /* Prep: the faint pencil that adds or removes Steam / Alter, and its Add / Remove menu */
 .addj { width: 22px; height: 22px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--dim); opacity: .35; }
 .addj:hover, .addj[aria-expanded="true"] { opacity: .8; }

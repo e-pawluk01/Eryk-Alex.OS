@@ -129,7 +129,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
       <div className={s.kvr}><span>{k}</span>
         {/* pencil on the left of the value, so values line up with the other rows (Eryk, 26 Nov) */}
         <span className={s.kvv}>{edit && (
-          <button className={s.pen} onClick={() => setEditing(edit)} aria-label={`Change ${k.toLowerCase()}`} title="Change"><Pencil className="w-3 h-3" /></button>
+          <button className={s.pen} onClick={() => (edit === "name" ? focusName() : setEditing(edit))} aria-label={`Change ${k.toLowerCase()}`} title="Change"><Pencil className="w-3 h-3" /></button>
         )}{empty ? "—" : v}</span>
       </div>
     );
@@ -176,7 +176,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           </div>
         </div>
         <div className={s.sbody}>
-          <div className={s.ptop}><span className={s.pname}><button type="button" className={s.pnedit} onClick={() => setEditing("name")} title="Tap to rename">{item.name}</button><PiecePill item={item} /></span>{headline}</div>
+          <div className={s.ptop}><span className={s.pname}><NameEdit item={item} onChanged={onChanged} /><PiecePill item={item} /></span>{headline}</div>
           <div className={s.liverow}>
             {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} />
               : sale ? <><span className={s.stl}>Sold:</span>{sale.platform_id && <span className={cx(s.pchip, s.on)} style={{ cursor: "default" }}>{pname(sale.platform_id)}</span>}<HowPill how={sale.how_sold} bundle={sale.bundle_code} /></>
@@ -665,8 +665,43 @@ function EditDialog({ item, data, field, onClose, onSaved }: {
 }
 
 /** The item's photos, read from its folder in OS Photos (once the folder has been allowed). */
+/** Puts the cursor at the end of the item's name (the Details pencil next to Name). */
+function focusName() {
+  const el = document.getElementById("item-name");
+  if (!el) return;
+  el.focus();
+  const sel = window.getSelection();
+  sel?.selectAllChildren(el);
+  sel?.collapseToEnd();
+}
+
+/** The item's name: click into it and type (Eryk, 15 Dec; no pop-up). Enter or clicking away saves; Esc puts it back. */
+function NameEdit({ item, onChanged }: { item: StockItem; onChanged: (msg?: string) => void }) {
+  const ref = useRef<HTMLSpanElement>(null), cancel = useRef(false);
+  useEffect(() => { if (ref.current && document.activeElement !== ref.current) ref.current.textContent = item.name; }, [item.id, item.name]);
+  const done = async () => {
+    const el = ref.current;
+    if (!el) return;
+    const v = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+    if (cancel.current || !v || v === item.name) { cancel.current = false; el.textContent = item.name; return; }
+    try { await updateItem(item.id, { name: v }); onChanged("Name saved"); }
+    catch (e: any) { el.textContent = item.name; onChanged(e?.message || "Couldn't save the name"); }
+  };
+  return (
+    <span ref={ref} id="item-name" className={s.pnin} contentEditable="plaintext-only" suppressContentEditableWarning spellCheck={false}
+      role="textbox" aria-label="Name" onBlur={done}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") { e.preventDefault(); ref.current?.blur(); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel.current = true; ref.current?.blur(); }
+      }} />
+  );
+}
+
 function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: boolean; onChanged?: (msg?: string) => void }) {
   const folder = item.code;
+  // The AI ticks as clicked, shown straight away while they save (Eryk, 15 Dec: ticks lagged and jumped).
+  const [picked, setPicked] = useState<string[] | null>(null);
+  useEffect(() => setPicked(null), [item.id]);
   const [photos, setPhotos] = useState<{ name: string; url: string }[] | null>(null);
   // Not allowed yet this browser session: say so, with the button to allow it (Eryk, 13 Dec: it looked like "No photos").
   const [ask, setAsk] = useState<FolderState | null>(null), [asking, setAsking] = useState(false), [reload, setReload] = useState(0), [err, setErr] = useState("");
@@ -706,12 +741,15 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
       <span className={s.sub}>Drop them into OS Photos, then sort them in the photo inbox.</span>
     </div>
   );
-  // Generate: tick the photos that go to the AI (the first three until changed).
+  // Generate: tick the photos that go to the AI (the first three until changed; never fewer than one).
   if (pickable) {
-    const names = photos.map((p) => p.name), on = new Set(aiPhotoNames(item, names));
+    const names = photos.map((p) => p.name), on = new Set(picked ?? aiPhotoNames(item, names));
     const toggle = (n: string) => {
+      if (on.has(n) && on.size === 1) return; // at least one photo stays ticked (Eryk, 15 Dec)
       const next = new Set(on); next.has(n) ? next.delete(n) : next.add(n);
-      setAiPhotos(item.id, names.filter((x) => next.has(x))).then(() => onChanged?.(), () => onChanged?.("Couldn't save the tick"));
+      const list = names.filter((x) => next.has(x));
+      setPicked(list);
+      setAiPhotos(item.id, list).then(() => onChanged?.(), () => { setPicked(null); onChanged?.("Couldn't save the tick"); });
     };
     return (
       <div className={s.ov} style={{ gap: 12 }}>
