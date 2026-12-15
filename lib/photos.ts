@@ -154,10 +154,45 @@ export async function unsortPhoto(dir: Dir, folder: string, file: string, wasNam
   return name;
 }
 
+// ---------- an item's folder: its code, then its SKU (Eryk, 15 Dec) ----------
+
+type FolderItem = { code: string; sku: string | null };
+
+/** Once Generate gives the item its SKU, OS Photos/<code> becomes OS Photos/<sku>. Renames the folder if the browser
+ *  can, else copies the photos across and removes the old folder. Does nothing if there's no <code> folder. */
+export async function folderToSku(dir: Dir, code: string, sku: string | null) {
+  if (!sku || sku === code) return;
+  const from = await dir.getDirectoryHandle(code).catch(() => null);
+  if (!from) return;
+  const taken = await dir.getDirectoryHandle(sku).then(() => true, () => false);
+  if (!taken && typeof (from as any).move === "function") {
+    try { await (from as any).move(sku); return; } catch { /* not supported for folders here: copy instead */ }
+  }
+  const to = await dir.getDirectoryHandle(sku, { create: true });
+  for await (const [name, h] of (from as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
+    if (h.kind !== "file" || name.startsWith(".")) continue;
+    const w = await ((await to.getFileHandle(name, { create: true })) as any).createWritable();
+    await w.write(await (h as FileSystemFileHandle).getFile());
+    await w.close();
+  }
+  await dir.removeEntry(code, { recursive: true });
+}
+
+/** The item's photo folder: OS Photos/<sku> once it has a SKU, else OS Photos/<code>. An item that has a SKU but
+ *  still has a <code> folder gets it renamed now. Null if there's no folder. */
+export async function itemFolder(dir: Dir, it: FolderItem): Promise<Dir | null> {
+  if (it.sku) {
+    await folderToSku(dir, it.code, it.sku).catch(() => { /* leave it under the code; still found below */ });
+    const bySku = await dir.getDirectoryHandle(it.sku).catch(() => null);
+    if (bySku) return bySku;
+  }
+  return dir.getDirectoryHandle(it.code).catch(() => null);
+}
+
 /** The JPGs in an item's folder, in order (for its Photos tab). Empty if the folder isn't there. */
-export async function itemPhotos(dir: Dir, folder: string): Promise<{ name: string; url: string }[]> {
-  let itemDir: Dir;
-  try { itemDir = await dir.getDirectoryHandle(folder); } catch { return []; }
+export async function itemPhotos(dir: Dir, it: FolderItem): Promise<{ name: string; url: string }[]> {
+  const itemDir = await itemFolder(dir, it);
+  if (!itemDir) return [];
   const out: { name: string; url: string }[] = [];
   for await (const [name, h] of (itemDir as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
     if (h.kind === "file" && /\.(jpe?g|png)$/i.test(name)) out.push({ name, url: URL.createObjectURL(await (h as FileSystemFileHandle).getFile()) });
