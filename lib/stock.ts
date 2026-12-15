@@ -3,6 +3,7 @@
 import { supabase } from "@/lib/supabase";
 import { timings } from "@/lib/listing-ladder";
 import { compressImage } from "./compress-image";
+import { folderToSku, itemFolder } from "./photos";
 
 export type ItemStatus =
   | "paid" | "in_transit" | "to_check" | "prep" | "photos" | "generate"
@@ -1113,7 +1114,7 @@ export async function setAiPhotos(itemId: string, names: string[]) {
  * platform's listing (and the SKU). `only` = Regenerate just these platforms. Returns the failed platforms.
  */
 export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle, only?: string[]): Promise<{ failed: string[]; done: boolean; errors: Record<string, string> }> {
-  const folder = await dir.getDirectoryHandle(it.code).catch(() => null);
+  const folder = await itemFolder(dir, it);
   if (!folder) throw new Error(`No photos for ${it.code}: sort them in the photo inbox first.`);
   const files: File[] = [];
   for await (const [name, h] of (folder as any).entries()) if (h.kind === "file" && /\.(jpe?g|png|webp)$/i.test(name)) files.push(await (h as FileSystemFileHandle).getFile());
@@ -1136,6 +1137,8 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
       : res.status === 401 || res.status === 403 ? "you're signed out. Sign in again, then generate."
       : `the server failed (status ${res.status}).`}`);
   }
+  // The item now has its SKU: its folder in OS Photos is renamed to match (Eryk, 15 Dec).
+  if (out.sku) await folderToSku(dir, it.code, out.sku).catch((e) => console.warn(`Couldn't rename ${it.code}'s folder to ${out.sku}`, e));
   return { failed: out.failed ?? [], done: !!out.done, errors: (out.errors ?? {}) as Record<string, string> };
 }
 

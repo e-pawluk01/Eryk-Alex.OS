@@ -698,7 +698,7 @@ function NameEdit({ item, onChanged }: { item: StockItem; onChanged: (msg?: stri
 }
 
 function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: boolean; onChanged?: (msg?: string) => void }) {
-  const folder = item.code;
+  const folder = item.sku || item.code; // OS Photos/<sku> once Generate gives one (Eryk, 15 Dec)
   // The AI ticks as clicked, shown straight away while they save (Eryk, 15 Dec: ticks lagged and jumped).
   const [picked, setPicked] = useState<string[] | null>(null);
   useEffect(() => setPicked(null), [item.id]);
@@ -709,7 +709,7 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
     let alive = true, urls: string[] = [];
     photoFolder().then(async (f) => {
       if (f.state !== "ok") { if (alive) { setAsk(f); setPhotos([]); } return; }
-      const list = await itemPhotos(f.dir, folder);
+      const list = await itemPhotos(f.dir, item);
       urls = list.map((p) => p.url);
       if (alive) { setAsk(null); setPhotos(list); } else urls.forEach(URL.revokeObjectURL);
     }).catch((e) => { if (alive) { setErr(`${e?.name ?? "Error"}: ${e?.message ?? e}`); setPhotos([]); } });
