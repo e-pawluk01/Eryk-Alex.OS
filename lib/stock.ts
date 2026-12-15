@@ -1078,6 +1078,12 @@ export async function photosDone(itemIds: string[]) {
   if (error) throw error;
 }
 
+/** Every photo was taken back out of the item in the photo inbox: it goes back to Photos. */
+export async function photosUndone(itemId: string) {
+  const { error } = await supabase.from("stock_items").update({ status: "photos" }).eq("id", itemId).eq("status", "generate");
+  if (error) throw error;
+}
+
 // ---------- generate (Eryk, 30 Nov; mockup v24–29) ----------
 
 /** Where an item is in Generate: Ready, Generating… or Failed (the platforms the AI didn't manage). */

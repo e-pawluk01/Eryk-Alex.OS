@@ -295,8 +295,23 @@
 .pimg.pick.pk { border-color: rgba(255,255,255,.6); }
 .pimg.pick.pk .box { background: #fff; border-color: #fff; }
 .pimg.pick.pk .box::after { content: ""; width: 9px; height: 5px; border-left: 2.2px solid #000; border-bottom: 2.2px solid #000; transform: rotate(-45deg) translate(1px,-1px); }
-.inbox { display: flex; flex-direction: column; gap: 26px; }
-.igroup { display: flex; flex-direction: column; gap: 12px; }
+/* Photo inbox, photo-pipeline style (Eryk, 15 Dec): tick photos (white ring, round tick, the rest fade), item tiles at the front. */
+.ibp, .ibt { cursor: pointer; transition: opacity .15s; }
+.ibp.ibDim { opacity: .4; }
+.ibp.ibOn { border-color: #fff; box-shadow: 0 0 0 2px #fff; }
+.ibk { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4); background: rgba(0,0,0,.2); display: grid; place-items: center; }
+.ibOn .ibk { background: #fff; border-color: #fff; }
+.ibOn .ibk::after { content: ""; width: 8px; height: 4px; border-left: 2px solid #000; border-bottom: 2px solid #000; transform: rotate(-45deg) translate(1px, -1px); }
+.ibt { border-color: rgba(255,255,255,.2); text-align: left; }
+.ibt img { opacity: .6; }
+.ibt::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgba(0,0,0,.8), rgba(0,0,0,.2) 50%, transparent); }
+.ibc { position: absolute; z-index: 1; top: 8px; right: 8px; padding: 2px 7px; border-radius: 6px; background: rgba(255,255,255,.2); border: 1px solid rgba(255,255,255,.3); font-size: 11px; color: #fff; font-variant-numeric: tabular-nums; }
+.ibn { position: absolute; z-index: 1; left: 8px; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: rgba(255,255,255,.7); }
+.ibn > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ibn b { color: #fff; font-weight: 600; font-size: 12px; }
+.ibx { position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; border: 0; padding: 0; background: rgba(0,0,0,.8); color: #fff; font-size: 10px; display: grid; place-items: center; }
+.ibbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center; }
+.ibbar > .btn, .ibbar > .btnw { flex: none; padding-left: 28px; padding-right: 28px; }
 .center { flex: 1; display: grid; place-items: center; text-align: center; }
 
 /* Payments, refunds and the wallet (mockup: Stock Payments Prototype, 27–29 Nov) */
