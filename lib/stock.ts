@@ -264,7 +264,7 @@ export interface PriceSuggestions { s2_interest: number; s2_none: number; s3_int
 export const DEFAULT_SUGGESTIONS: PriceSuggestions = { s2_interest: 0.25, s2_none: 1 / 3, s3_interest: 0.5, s3_none: 1 };
 
 /** Where an item is up right now (one row per platform; a reupload is a new row). */
-export interface StockUp { id: string; item_id: string; platform_id: string; up_on: string }
+export interface StockUp { id: string; item_id: string; platform_id: string; up_on: string; link: string | null }
 
 export interface StockData {
   up: StockUp[];
@@ -289,7 +289,7 @@ export async function loadStock(): Promise<StockData> {
     supabase.from("stock_sales").select("id, item_id, sold_price, fees, shipping, platform_id, how_sold, bundle_id, sold_on, stock_bundles(code)").is("returned_on", null),
     supabase.from("stock_listings").select("item_id, title, description, failed, stock_platforms(name)"),
     supabase.from("stock_platforms").select("id, name, prompt, template").eq("active", true).order("created_at"),
-    supabase.from("stock_item_platforms").select("id, item_id, platform_id, up_on").is("down_on", null),
+    supabase.from("stock_item_platforms").select("id, item_id, platform_id, up_on, link").is("down_on", null),
   ]);
   const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error || platforms.error || up.error;
   if (err) throw err;
@@ -1148,9 +1148,9 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
  * Uploaded: it went up on these platforms at this price. It goes Live and its clock starts (new, no stage yet;
  * Stage 1 is due after the stage timings). The listed price never changes; the current price is what drops later.
  */
-export async function markUploaded(it: StockItem, platformIds: string[], listed: number, estSale: number | null) {
+export async function markUploaded(it: StockItem, platformIds: string[], listed: number, estSale: number | null, links: Record<string, string> = {}) {
   const day = today();
-  const { error: pErr } = await supabase.from("stock_item_platforms").insert(platformIds.map((platform_id) => ({ item_id: it.id, platform_id, up_on: day })));
+  const { error: pErr } = await supabase.from("stock_item_platforms").insert(platformIds.map((platform_id) => ({ item_id: it.id, platform_id, up_on: day, link: links[platform_id]?.trim() || null })));
   if (pErr) throw pErr;
   const { error } = await supabase.from("stock_items").update({
     status: "live", listed_price: listed, current_price: listed, est_sale: estSale, stage: null, stage_date: day,
@@ -1221,9 +1221,28 @@ export async function takeDown(it: StockItem, platformId: string, data: StockDat
   }
 }
 
-/** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped. */
+// ---------- listing links (Eryk, 15 Dec: there was no way to add them; mockup: Upload step + platform pop-up) ----------
+
+/** A pasted listing link, or a blank (null). Anything that isn't a web link is refused. */
+export function cleanLink(v: string): string | null {
+  const t = v.trim();
+  if (!t) return null;
+  if (!/^https?:\/\/\S+$/i.test(t)) throw new Error("That isn’t a link.");
+  return t;
+}
+
+/** Saves (or clears) the link of one live listing row. */
+export async function setListingLink(rowId: string, link: string | null) {
+  const { error } = await supabase.from("stock_item_platforms").update({ link }).eq("id", rowId);
+  if (error) throw error;
+}
+
+/** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped.
+ *  The listing keeps the link it had last time on that platform. */
 export async function reupload(it: StockItem, platformId: string) {
-  const { error } = await supabase.from("stock_item_platforms").insert({ item_id: it.id, platform_id: platformId, up_on: todayIso() });
+  const { data: last } = await supabase.from("stock_item_platforms").select("link").eq("item_id", it.id).eq("platform_id", platformId)
+    .not("link", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const { error } = await supabase.from("stock_item_platforms").insert({ item_id: it.id, platform_id: platformId, up_on: todayIso(), link: last?.link ?? null });
   if (error) throw error;
   if (it.status === "taken_down") {
     const pausedDays = it.paused_on ? dayNo(todayIso()) - dayNo(it.paused_on) : 0;

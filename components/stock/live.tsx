@@ -4,8 +4,8 @@
 // the platform pills (take down / reupload), Floor and Hold, and the "Stage 2: what changed?" pop-up.
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Pencil, Clock, Lightbulb, EyeOff } from "lucide-react";
-import { StockData, StockItem, Stage, STAGE_NAME, liveInfo, stageReached, setStage, setHold, takeDown, reupload, gbp } from "@/lib/stock";
+import { Pencil, Clock, Lightbulb, EyeOff, ExternalLink } from "lucide-react";
+import { StockData, StockItem, Stage, STAGE_NAME, liveInfo, stageReached, setStage, setHold, takeDown, reupload, gbp, cleanLink, setListingLink } from "@/lib/stock";
 import { ModalHead, cx } from "./ui";
 import s from "./stock.module.css";
 
@@ -124,11 +124,19 @@ export function StageDialog({ item, stage, onClose, onSaved }: { item: StockItem
 }
 
 /** A platform pill tapped: Take down (it's up there) or Reuploaded (it isn't). */
-export function PillDialog({ item, data, platformId, onClose, onSaved }: { item: StockItem; data: StockData; platformId: string; onClose: () => void; onSaved: (msg: string) => void }) {
+export function PillDialog({ item, data, platformId, onClose, onSaved }: { item: StockItem; data: StockData; platformId: string; onClose: () => void; onSaved: (msg: string, keepOpen?: boolean) => void }) {
   const p = data.platforms.find((x) => x.id === platformId);
-  const on = data.up.some((u) => u.item_id === item.id && u.platform_id === platformId);
+  const row = data.up.find((u) => u.item_id === item.id && u.platform_id === platformId), on = !!row;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The listing link (Eryk, 15 Dec; mockup): saves when you leave the box; the arrow opens the listing.
+  const [link, setLink] = useState(row?.link ?? ""), [saved, setSaved] = useState(row?.link ?? "");
+  const saveLink = async () => {
+    if (!row || link.trim() === saved) return;
+    setError(null);
+    try { const v = cleanLink(link); await setListingLink(row.id, v); setSaved(v ?? ""); setLink(v ?? ""); onSaved(v ? `${p?.name} link saved` : `${p?.name} link removed`, true); }
+    catch (e: any) { setError(e?.message || "Couldn't save the link."); }
+  };
   useEscape(onClose);
   const go = async () => {
     if (saving) return;
@@ -144,6 +152,13 @@ export function PillDialog({ item, data, platformId, onClose, onSaved }: { item:
       <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label={p?.name ?? "Platform"}>
         <ModalHead title={p?.name ?? "Platform"} onClose={onClose} />
         <div className={s.mitem}><span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span><span className={s.mname}>{item.name}</span></div>
+        {on && (
+          <label className={s.fi}><span>Link</span>
+            <input className={s.inp} placeholder="Paste the listing link" aria-label={`${p?.name} link`} value={link}
+              onChange={(e) => setLink(e.target.value)} onBlur={saveLink} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
+            {saved && <a className={s.fiLink} href={saved} target="_blank" rel="noopener noreferrer" title="Open listing" aria-label="Open listing"><ExternalLink className="w-4 h-4" /></a>}
+          </label>
+        )}
         {error && <div className={s.err}>{error}</div>}
         <button className={s.btnw} disabled={saving} onClick={go}>{on ? "Take down" : "Reuploaded"}</button>
       </div>

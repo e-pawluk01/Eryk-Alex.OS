@@ -12,7 +12,7 @@ import { PhotoFolderDialog } from "./photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -66,13 +66,16 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const trash = removable ? <button className={s.ib} onClick={() => setRemoving(true)} aria-label="Remove" title="Remove"><Trash2 className="w-4 h-4" /></button> : null;
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
-  const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string }>({ pf: new Set(), listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
+  const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string; links: Record<string, string> }>({ pf: new Set(), links: {}, listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
   const num = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
   const upReady = up.pf.size > 0 && (num(up.listed) ?? 0) > 0;
   const uploaded = async () => {
     if (!upReady || busy) return;
     setBusy(true);
-    try { await markUploaded(item, [...up.pf], num(up.listed)!, num(up.est)); onChanged("Uploaded. Clock started"); onClose(); }
+    try {
+      const links: Record<string, string> = {};
+      for (const id of up.pf) links[id] = cleanLink(up.links[id] ?? "") ?? "";
+      await markUploaded(item, [...up.pf], num(up.listed)!, num(up.est), links); onChanged("Uploaded. Clock started"); onClose(); }
     catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
     finally { setBusy(false); }
   };
@@ -236,6 +239,13 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                       </button>
                     ))}
                   </div>
+                  {/* A ticked platform gets its listing link box (Eryk, 15 Dec; mockup) */}
+                  {data.platforms.filter((p) => up.pf.has(p.id)).map((p) => (
+                    <label key={p.id} className={s.fi}><span>{p.name} link</span>
+                      <input className={s.inp} placeholder="Paste the listing link" aria-label={`${p.name} link`} value={up.links[p.id] ?? ""}
+                        onChange={(e) => setUp({ ...up, links: { ...up.links, [p.id]: e.target.value } })} />
+                    </label>
+                  ))}
                   <div className={s.g2}>
                     <label className={s.fo}><span>Listed £</span><input className={s.inp} inputMode="decimal" aria-label="Listed price" value={up.listed} onChange={(e) => setUp({ ...up, listed: e.target.value })} /></label>
                     <label className={s.fo}><span>Est. sale £</span><input className={s.inp} inputMode="decimal" aria-label="Estimated sale" value={up.est} onChange={(e) => setUp({ ...up, est: e.target.value })} /></label>
@@ -388,7 +398,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
       {refunding && item.order_ref && <OrderRefundedDialog order={item.order_ref} data={data} onClose={() => setRefunding(false)} onSaved={(m) => { setRefunding(false); onChanged(m); }} />}
       {shipPop && <ShippingDialog item={item} data={data} onClose={() => setShipPop(false)} onSaved={(m) => { setShipPop(false); onChanged(m); }} />}
       {stagePop && <StageDialog item={item} stage={stagePop} onClose={() => setStagePop(null)} onSaved={(m) => { setStagePop(null); onChanged(m); }} />}
-      {pillPop && <PillDialog item={item} data={data} platformId={pillPop} onClose={() => setPillPop(null)} onSaved={(m) => { setPillPop(null); onChanged(m); }} />}
+      {pillPop && <PillDialog item={item} data={data} platformId={pillPop} onClose={() => setPillPop(null)} onSaved={(m, keepOpen) => { if (!keepOpen) setPillPop(null); onChanged(m); }} />}
       {sent && <Confirmation label="Invoice sent" value={gbp(sent.cost)} line={`Emailed to ${sent.to}`} onClose={() => setSent(null)} />}
     </div>,
     document.body,
