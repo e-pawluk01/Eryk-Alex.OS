@@ -703,7 +703,7 @@ function PhotosTab({ item, pickable, onChanged }: { item: StockItem; pickable?: 
     <div className={s.empty2}>
       <span className={s.eic}><Camera className="w-[22px] h-[22px]" /></span>
       <span className={s.et}>No photos yet</span>
-      <span className={s.sub}>Drag them into OS Photos / Inbox, then sort them in the photo inbox.</span>
+      <span className={s.sub}>Drop them into OS Photos, then sort them in the photo inbox.</span>
     </div>
   );
   // Generate: tick the photos that go to the AI (the first three until changed).

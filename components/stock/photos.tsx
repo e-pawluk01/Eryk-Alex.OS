@@ -50,7 +50,7 @@ export function PhotoFolderDialog({ folder, onClose, onReady }: {
   );
 }
 
-/** The photo inbox: OS Photos/Inbox, grouped by when the photos were taken. One fixed size; groups scroll inside. */
+/** The photo inbox: the photos loose in OS Photos, grouped by when the photos were taken. One fixed size; groups scroll inside. */
 export function PhotoInbox({ dir, data, onClose, onSorted }: {
   dir: Dir; data: StockData; onClose: () => void; onSorted: (msg: string) => void;
 }) {
@@ -77,7 +77,7 @@ export function PhotoInbox({ dir, data, onClose, onSorted }: {
         // Start each group on the next item waiting for photos, in code order.
         setPickFor(Object.fromEntries(g.map((_, i) => [i, waiting[i]?.id ?? ""])));
       })
-      .catch((e) => alive && setError(e?.message || "Couldn't read the Inbox."));
+      .catch((e) => alive && setError(e?.message || "Couldn't read OS Photos."));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dir]);
@@ -119,7 +119,7 @@ export function PhotoInbox({ dir, data, onClose, onSorted }: {
           {!photos ? (
             <div className={s.center}><span className={s.sub}>{progress[1] ? `Reading photos · ${progress[0]} of ${progress[1]}` : "Reading photos"}</span></div>
           ) : !photos.length ? (
-            <div className={s.center}><span className={s.sub}>Inbox is empty</span></div>
+            <div className={s.center}><span className={s.sub}>No photos to sort</span></div>
           ) : groups.map((g, gi) => {
             const sp = splitting === gi, n = ticked.size, ok = n > 0 && n < g.length;
             return (
