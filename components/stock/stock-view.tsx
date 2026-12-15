@@ -97,7 +97,7 @@ export function StockView() {
   const [settings, setSettings] = useState(false);
   // Generate: the ticked items, and the Listing pop-up after generating.
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [listing, setListing] = useState<string[] | null>(null);
+  const [listing, setListing] = useState<string[] | null>(null), [genErrs, setGenErrs] = useState<Record<string, string[]>>({});
   const [genBusy, setGenBusy] = useState(false);
   // Photos: the OS Photos folder (chosen once; Arc may ask to allow it again), and the open inbox.
   const [folderAsk, setFolderAsk] = useState<FolderState | null>(null);
@@ -124,19 +124,20 @@ export function StockView() {
     setToast(`Generating ${its.length} item${its.length === 1 ? "" : "s"}…`);
     const now = new Date().toISOString(), ids = new Set(its.map((i) => i.id));
     setData((d) => d && { ...d, items: d.items.map((i) => (ids.has(i.id) ? { ...i, generating_at: now } : i)) });
-    const ok: string[] = [], bad: string[] = [], why: string[] = [];
+    // Everything about the run lands in the Listing pop-up, reasons included (Eryk, 13 Dec: one box, not a long toast).
+    const shown: string[] = [], errs: Record<string, string[]> = {};
     for (const it of its) {
       try {
         const r = await generateItem(it, f.dir, regen ? genState(it, data).failed : undefined);
-        ok.push(it.id); // show what did get written, even if a platform failed
-        if (r.failed.length) { bad.push(it.id); why.push(...r.failed.map((p) => `${it.code} ${p}: ${r.errors[p] ?? "failed"}`)); }
-      } catch (e: any) { bad.push(it.id); why.push(e?.message || `${it.code}: generate failed`); }
+        if (r.failed.length) errs[it.id] = r.failed.map((p) => `${p}: ${r.errors[p] ?? "failed"}`);
+      } catch (e: any) { errs[it.id] = [String(e?.message || "Generate failed").replace(`${it.code}: `, "")]; }
+      shown.push(it.id);
       await refresh();
     }
     setGenBusy(false);
-    // The reason, not just a count (Eryk, 13 Dec). Several: the first, and how many more.
-    setToast(why.length ? `Didn't generate. ${why[0]}${why.length > 1 ? ` (+${why.length - 1} more)` : ""}` : `Generated ${ok.length}`);
-    if (ok.length) setListing(ok);
+    const n = Object.keys(errs).length;
+    setToast(n ? `${n} didn't generate` : `Generated ${shown.length}`);
+    setGenErrs(errs); setListing(shown);
   };
 
   // ⌘K jumps to the search box.
@@ -348,7 +349,7 @@ export function StockView() {
         />
       )}
 
-      {listing && data && <ListingDialog ids={listing} data={data} onClose={() => setListing(null)} onCopied={setToast} />}
+      {listing && data && <ListingDialog ids={listing} data={data} errors={genErrs} onClose={() => setListing(null)} onCopied={setToast} />}
       {settings && data && <SettingsDialog data={data} onClose={() => setSettings(false)} onSaved={(msg) => { setToast(msg); refresh(); }} />}
       {wallet && data && <WalletDialog data={data} onClose={() => setWallet(false)} onSaved={(msg) => { setWallet(false); setToast(msg); refresh(); }} />}
 
