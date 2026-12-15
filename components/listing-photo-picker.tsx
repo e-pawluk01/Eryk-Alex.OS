@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
+import { compressImage } from "@/lib/compress-image";
 
 export const MAX_PHOTOS = 3;
 
@@ -20,28 +21,6 @@ interface ListingPhotoPickerProps {
 // limit once you have 2-3 of them. Shrink before they ever leave the
 // browser; fall back to the original file if a photo can't be decoded
 // client-side (e.g. some HEIC cases) rather than blocking the upload.
-async function compressImage(file: File, maxDimension = 1280, quality = 0.7): Promise<File> {
-  try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
-    const width = Math.round(bitmap.width * scale);
-    const height = Math.round(bitmap.height * scale);
-
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return file;
-    ctx.drawImage(bitmap, 0, 0, width, height);
-
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (!blob) return file;
-    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
-  } catch {
-    return file;
-  }
-}
-
 export function ListingPhotoPicker({ photos, onChange }: ListingPhotoPickerProps) {
   const [isDragActive, setIsDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);

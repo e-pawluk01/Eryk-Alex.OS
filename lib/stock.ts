@@ -2,6 +2,7 @@
 // Runs alongside the Google Sheet: nothing here reads or writes the sheet.
 import { supabase } from "@/lib/supabase";
 import { timings } from "@/lib/listing-ladder";
+import { compressImage } from "./compress-image";
 
 export type ItemStatus =
   | "paid" | "in_transit" | "to_check" | "prep" | "photos" | "generate"
@@ -1120,7 +1121,9 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
   const pick = new Set(aiPhotoNames(it, files.map((f) => f.name)));
   const form = new FormData();
   form.append("itemId", it.id);
-  files.filter((f) => pick.has(f.name)).forEach((f) => form.append("photos", f, f.name));
+  // The AI gets smaller copies (1280 px, 70%), so a few photos stay under the 4.5 MB limit; the originals are untouched.
+  const small = await Promise.all(files.filter((f) => pick.has(f.name)).map((f) => compressImage(f)));
+  small.forEach((f) => form.append("photos", f, f.name));
   (only ?? []).forEach((p) => form.append("only", p));
   const { data } = await supabase.auth.getSession();
   const res = await fetch("/api/stock/generate", { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: form });
