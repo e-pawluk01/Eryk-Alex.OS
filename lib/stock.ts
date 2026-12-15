@@ -1095,8 +1095,11 @@ export function genState(it: StockItem, data: StockData): { state: "ready" | "ge
 }
 
 /** The photos that go to the AI: the ticked ones, else the first three (by name). */
-export const aiPhotoNames = (it: StockItem, all: string[]) =>
-  it.ai_photos?.length ? all.filter((n) => it.ai_photos!.includes(n)) : all.slice(0, 3);
+export const aiPhotoNames = (it: StockItem, all: string[]) => {
+  // Ticked names that no longer match a photo (renamed or moved) count as nothing ticked.
+  const on = it.ai_photos?.length ? all.filter((n) => it.ai_photos!.includes(n)) : [];
+  return on.length ? on : all.slice(0, 3);
+};
 
 /** Tick or untick a photo for the AI. */
 export async function setAiPhotos(itemId: string, names: string[]) {
