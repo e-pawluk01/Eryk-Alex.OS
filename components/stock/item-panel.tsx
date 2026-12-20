@@ -12,7 +12,7 @@ import { PhotoFolderDialog } from "./photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, saveUploadSite, UploadSite, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -66,16 +66,19 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const trash = removable ? <button className={s.ib} onClick={() => setRemoving(true)} aria-label="Remove" title="Remove"><Trash2 className="w-4 h-4" /></button> : null;
   const listings = data.listings.filter((l) => l.item_id === item.id);
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
-  const [up, setUp] = useState<{ pf: Set<string>; listed: string; est: string; links: Record<string, string> }>({ pf: new Set(), links: {}, listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
+  const [up, setUp] = useState<{ listed: string; est: string }>({ listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
+  // Each site is set from its pill (Eryk, 20 Dec; mockup v105): drafted or uploaded, with its link. Saved as it's set.
+  const sites = item.upload_sites ?? {}, upIds = Object.keys(sites).filter((k) => sites[k].st === "up" && data.platforms.some((p) => p.id === k));
+  const [sitePop, setSitePop] = useState<string | null>(null);
   const num = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
-  const upReady = up.pf.size > 0 && (num(up.listed) ?? 0) > 0;
+  const upReady = upIds.length > 0 && (num(up.listed) ?? 0) > 0;
   const uploaded = async () => {
     if (!upReady || busy) return;
     setBusy(true);
     try {
       const links: Record<string, string> = {};
-      for (const id of up.pf) links[id] = cleanLink(up.links[id] ?? "") ?? "";
-      await markUploaded(item, [...up.pf], num(up.listed)!, num(up.est), links); onChanged("Uploaded. Clock started"); onClose(); }
+      for (const id of upIds) links[id] = cleanLink(sites[id].link ?? "") ?? "";
+      await markUploaded(item, upIds, num(up.listed)!, num(up.est), links); onChanged("Uploaded. Clock started"); onClose(); }
     catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
     finally { setBusy(false); }
   };
@@ -181,7 +184,11 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         <div className={s.sbody}>
           <div className={s.ptop}><span className={s.pname}><NameEdit item={item} onChanged={onChanged} /><PiecePill item={item} /></span>{headline}</div>
           <div className={s.liverow}>
-            {isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} />
+            {item.status === "upload" ? <><span className={s.stl}>Upload:</span>{data.platforms.map((p) => (
+                <button key={p.id} type="button" className={cx(s.pchip, sites[p.id]?.st === "up" && s.on, sites[p.id]?.st === "draft" && s.dr)} onClick={() => setSitePop(p.id)}
+                  title={`${p.name}: ${sites[p.id]?.st === "up" ? "uploaded" : sites[p.id]?.st === "draft" ? "drafted" : "not yet"}`}>{p.name}</button>
+              ))}</>
+              : isLive ? <PlatformPills item={item} data={data} onPick={setPillPop} />
               : sale ? <><span className={s.stl}>Sold:</span>{sale.platform_id && <span className={cx(s.pchip, s.on)} style={{ cursor: "default" }}>{pname(sale.platform_id)}</span>}<HowPill how={sale.how_sold} bundle={sale.bundle_code} /></>
               : <StatusChip status={item.status} item={gone ? item : undefined} />}
             {isOrder && batch && <BatchTag batch={batch} data={data} />}
@@ -230,22 +237,6 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
               })()}
               {item.status === "upload" && (
                 <div className={s.ov} style={{ gap: 14 }}>
-                  <div className={s.lrow}><span className={s.lbl}>Uploaded to</span></div>
-                  <div className={s.cbrow} role="group" aria-label="Uploaded to">
-                    {data.platforms.map((p) => (
-                      <button key={p.id} className={s.tick} aria-pressed={up.pf.has(p.id)}
-                        onClick={() => setUp((u) => { const pf = new Set(u.pf); pf.has(p.id) ? pf.delete(p.id) : pf.add(p.id); return { ...u, pf }; })}>
-                        {p.name}<span className={s.box} />
-                      </button>
-                    ))}
-                  </div>
-                  {/* A ticked platform gets its listing link box (Eryk, 15 Dec; mockup) */}
-                  {data.platforms.filter((p) => up.pf.has(p.id)).map((p) => (
-                    <label key={p.id} className={s.fi}><span>{p.name} link</span>
-                      <input className={s.inp} placeholder="Paste the listing link" aria-label={`${p.name} link`} value={up.links[p.id] ?? ""}
-                        onChange={(e) => setUp({ ...up, links: { ...up.links, [p.id]: e.target.value } })} />
-                    </label>
-                  ))}
                   <div className={s.g2}>
                     <label className={s.fo}><span>Listed £</span><input className={s.inp} inputMode="decimal" aria-label="Listed price" value={up.listed} onChange={(e) => setUp({ ...up, listed: e.target.value })} /></label>
                     <label className={s.fo}><span>Est. sale £</span><input className={s.inp} inputMode="decimal" aria-label="Estimated sale" value={up.est} onChange={(e) => setUp({ ...up, est: e.target.value })} /></label>
@@ -392,6 +383,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           } catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
           finally { setBusy(false); }
         }} />}
+      {sitePop && <UploadSiteDialog item={item} name={data.platforms.find((p) => p.id === sitePop)?.name ?? ""} site={sites[sitePop] ?? null} onClose={() => setSitePop(null)}
+        onSave={async (v) => { await saveUploadSite(item, sitePop, v); setSitePop(null); onChanged(); }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
       {selling && <SaleDialog item={item} data={data} onClose={() => setSelling(false)} onSaved={(m) => { setSelling(false); onChanged(m); }} />}
@@ -521,6 +514,35 @@ function Dropdown({ label, value, options, onPick }: { label: string; value: str
         document.body,
       )}
     </div>
+  );
+}
+
+/** Upload: one site's pop-up from its pill (mockup v105). Drafted or Uploaded (tap again to clear); the link once uploaded. */
+function UploadSiteDialog({ item, name, site, onClose, onSave }: { item: StockItem; name: string; site: UploadSite | null; onClose: () => void; onSave: (v: UploadSite | null) => Promise<void> }) {
+  const [st, setSt] = useState<"" | "draft" | "up">(site?.st ?? ""), [link, setLink] = useState(site?.link ?? ""), [saving, setSaving] = useState(false), [error, setError] = useState<string | null>(null);
+  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
+  const go = async () => {
+    if (saving) return; setSaving(true); setError(null);
+    try { await onSave(st ? { st, ...(st === "up" ? { link: cleanLink(link) ?? null } : {}) } : null); }
+    catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
+  };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label={name}>
+        <ModalHead title={name} onClose={onClose} />
+        <div className={s.mitem}><span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span><span className={s.mname}>{item.name}</span></div>
+        <div className={s.cbrow} role="radiogroup" aria-label={name}>
+          {([["draft", "Drafted"], ["up", "Uploaded"]] as const).map(([v, t]) => (
+            <button key={v} type="button" role="radio" aria-checked={st === v} aria-pressed={st === v} className={s.tick} onClick={() => setSt(st === v ? "" : v)}>{t}<span className={s.box} /></button>
+          ))}
+        </div>
+        {st === "up" && <label className={s.fi}><span>Link</span><input className={s.inp} placeholder="Paste the listing link" aria-label={`${name} link`} value={link} onChange={(e) => setLink(e.target.value)} /></label>}
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={saving} onClick={go}>Save</button>
+      </div>
+    </div>,
+    document.body,
   );
 }
 

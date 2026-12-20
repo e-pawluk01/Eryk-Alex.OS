@@ -126,6 +126,8 @@ export interface StockItem {
   /** Came free in the batch (Eryk, 14 Dec): £0, code like FL3-E1, takes no share of the costs. was_code: its paid code, to go back to. */
   free: boolean;
   was_code: string | null;
+  /** Upload, per site (Eryk, 20 Dec): drafted or uploaded, and the link. Uploaded takes the "up" ones live. */
+  upload_sites: Record<string, UploadSite>;
   pieces: number;
   piece: number;
   /** Generate: the photo file names ticked "for the AI" (empty = the first three), and when the AI started writing. */
@@ -280,7 +282,7 @@ export interface StockData {
 
 export async function loadStock(): Promise<StockData> {
   const [items, batches, categories, log, settings, payments, sales, listings, platforms, up] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, exit_reason, exit_note, payment_id, site_yen, order_ref, pieces, piece, free, was_code, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, exit_reason, exit_note, payment_id, site_yen, order_ref, pieces, piece, free, was_code, upload_sites, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
@@ -1148,12 +1150,23 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
  * Uploaded: it went up on these platforms at this price. It goes Live and its clock starts (new, no stage yet;
  * Stage 1 is due after the stage timings). The listed price never changes; the current price is what drops later.
  */
+export type UploadSite = { st: "draft" | "up"; link?: string | null };
+export const hasDraft = (it: StockItem) => it.status === "upload" && Object.values(it.upload_sites ?? {}).some((x) => x.st === "draft");
+
+/** Upload: save one site's state from its pill pop-up (null clears it). */
+export async function saveUploadSite(it: StockItem, platformId: string, site: UploadSite | null) {
+  const next = { ...(it.upload_sites ?? {}) };
+  if (site) next[platformId] = site; else delete next[platformId];
+  const { error } = await supabase.from("stock_items").update({ upload_sites: next }).eq("id", it.id);
+  if (error) throw error;
+}
+
 export async function markUploaded(it: StockItem, platformIds: string[], listed: number, estSale: number | null, links: Record<string, string> = {}) {
   const day = today();
   const { error: pErr } = await supabase.from("stock_item_platforms").insert(platformIds.map((platform_id) => ({ item_id: it.id, platform_id, up_on: day, link: links[platform_id]?.trim() || null })));
   if (pErr) throw pErr;
   const { error } = await supabase.from("stock_items").update({
-    status: "live", listed_price: listed, current_price: listed, est_sale: estSale, stage: null, stage_date: day,
+    status: "live", listed_price: listed, current_price: listed, est_sale: estSale, stage: null, stage_date: day, upload_sites: {},
   }).eq("id", it.id).eq("status", "upload");
   if (error) throw error;
 }

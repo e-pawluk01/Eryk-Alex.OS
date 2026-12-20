@@ -371,6 +371,7 @@
 .stl { font-size: 13px; color: var(--fg); margin-right: 4px; }
 .pchip { font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 0; background: rgba(255,255,255,.05); color: #5a5a5a !important; cursor: pointer; }
 .pchip.on { background: color-mix(in srgb, #199e70 22%, transparent); color: color-mix(in srgb, #199e70 55%, #fff) !important; }
+.pchip.dr { background: transparent; box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); color: var(--muted) !important; } /* drafted on that site (Eryk, 20 Dec) */
 .sug { display: flex; gap: 8px; flex-wrap: wrap; }
 .sug span { font-size: 12px; padding: 5px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,.12); color: var(--muted); }
 .sug span b { color: var(--fg); font-weight: 600; margin-left: 4px; }
