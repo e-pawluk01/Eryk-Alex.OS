@@ -6,7 +6,7 @@ import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench, X, 
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare, REMOVED, whyOf, lossOf, exitLabel, thisMonth,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare, REMOVED, whyOf, lossOf, hasDraft, exitLabel, thisMonth,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { HowPill } from "./sold";
@@ -46,7 +46,8 @@ function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, 
   // Live / Taken down: the stage bar (grey while on hold or down everywhere).
   if (it.status === "live" || it.status === "taken_down") return <StageBar item={it} />;
   // Upload (Eryk, 30 Nov): waiting to be uploaded is Ready, the same pill as Generate.
-  if (it.status === "upload") return <span className={s.chip} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
+  // Draft once any site has a draft (Eryk, 20 Dec)
+  if (it.status === "upload") return hasDraft(it) ? <span className={s.chip} style={{ "--c": "#8a8f98" } as React.CSSProperties}>Draft</span> : <span className={s.chip} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   return null;
 }
 
@@ -248,10 +249,10 @@ export function StockView() {
           const since = differenceInCalendarDays(today, parseISO(it.status_since));
           const price = priceOf(it, data);
           // Needs attention: a ladder step due (the next stage's colour) or a warehouse shipping bill to type (gold).
-          const due = (it.status === "live" && liveInfo(it, data).dueIn <= 0) || it.wh_ship_due || toTakeDown(it);
+          const draft = hasDraft(it), due = (it.status === "live" && liveInfo(it, data).dueIn <= 0) || it.wh_ship_due || toTakeDown(it) || draft;
           const upOn = data.up.filter((u) => u.item_id === it.id).length;
           return (
-            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": it.wh_ship_due || toTakeDown(it) ? "#e8c547" : NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} title={it.wh_ship_due ? "Shipping to the warehouse due" : toTakeDown(it) ? "Still live elsewhere: take it down" : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
+            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": it.wh_ship_due || toTakeDown(it) || draft ? "#e8c547" : NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} title={it.wh_ship_due ? "Shipping to the warehouse due" : toTakeDown(it) ? "Still live elsewhere: take it down" : draft ? "Drafted: upload it" : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
               {/* Generate: a tick to generate several in one go (not while it's generating) */}
               {filter === "Generate" && !q && it.status === "generate" && genState(it, data).state !== "generating" ? (
                 <button className={s.rtick} aria-pressed={picked.has(it.id)} aria-label={`Select ${it.name}`}
