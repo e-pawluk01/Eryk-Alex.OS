@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 // client to get past RLS on analytics_monthly_snapshots.
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { getMonthlyAnalytics, createNextMonthTab } from '@/lib/sheets';
+import { withAppSales } from '@/lib/app-sales';
 import { carryForwardUnsold } from '@/lib/carry-forward';
 import { subMonths } from 'date-fns';
 import { generateMonthlyReportBuffer } from '@/lib/pdf';
@@ -50,7 +51,7 @@ export async function GET(request: Request) {
       console.log(`[Phase A] No snapshot found for ${prevMonthKey}. Generating...`);
       
       const [sheetsResult, prevSessions] = await Promise.all([
-        getMonthlyAnalytics(prevDate.toISOString()),
+        getMonthlyAnalytics(prevDate.toISOString()).then((r) => withAppSales(r, prevDate, undefined, supabase)),
         fetchSessionsForMonth(supabase, prevDate)
       ]);
       const prevHours = prevSessions.reduce((acc, s) => acc + (s.duration || 0), 0) / 3600;
