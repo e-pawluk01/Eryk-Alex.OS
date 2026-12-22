@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Pencil, Clock, Lightbulb, EyeOff, ExternalLink } from "lucide-react";
-import { StockData, StockItem, Stage, STAGE_NAME, liveInfo, stageReached, setStage, setHold, takeDown, reupload, gbp, cleanLink, setListingLink } from "@/lib/stock";
+import { StockData, StockItem, Stage, STAGE_NAME, liveInfo, stageReached, setStage, setHold, takeDown, reupload, everOn, uploadToSite, gbp, cleanLink, setListingLink } from "@/lib/stock";
 import { ModalHead, cx } from "./ui";
 import s from "./stock.module.css";
 
@@ -137,13 +137,19 @@ export function PillDialog({ item, data, platformId, onClose, onSaved }: { item:
     try { const v = cleanLink(link); await setListingLink(row.id, v); setSaved(v ?? ""); setLink(v ?? ""); onSaved(v ? `${p?.name} link saved` : `${p?.name} link removed`, true); }
     catch (e: any) { setError(e?.message || "Couldn't save the link."); }
   };
+  // Never been on this site (Eryk, 22 Dec; mockup v109): Uploaded, with the current price and the link.
+  const [ever, setEver] = useState<boolean | null>(on ? true : null), [price, setPrice] = useState(item.current_price != null ? String(item.current_price) : "");
+  useEffect(() => { if (!on) everOn(item.id, platformId).then(setEver).catch(() => setEver(true)); }, [on, item.id, platformId]);
+  const fresh = !on && ever === false, pn = parseFloat(price.replace(/[£,\s]/g, ""));
   useEscape(onClose);
   const go = async () => {
-    if (saving) return;
+    if (saving || (!on && ever === null) || (fresh && !(pn > 0))) return;
     setSaving(true); setError(null);
     try {
-      if (on) await takeDown(item, platformId, data); else await reupload(item, platformId);
-      onSaved(on ? `Taken down from ${p?.name}` : `Back up on ${p?.name}`);
+      if (on) await takeDown(item, platformId, data);
+      else if (fresh) await uploadToSite(item, platformId, pn, cleanLink(link) ?? null);
+      else await reupload(item, platformId);
+      onSaved(on ? `Taken down from ${p?.name}` : fresh ? `Up on ${p?.name} at ${gbp(pn)}` : `Back up on ${p?.name}`);
     } catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
   };
   return createPortal(
@@ -159,8 +165,14 @@ export function PillDialog({ item, data, platformId, onClose, onSaved }: { item:
             {saved && <a className={s.fiLink} href={saved} target="_blank" rel="noopener noreferrer" title="Open listing" aria-label="Open listing"><ExternalLink className="w-4 h-4" /></a>}
           </label>
         )}
+        {fresh && (
+          <div className={s.g2} style={{ gridTemplateColumns: "124px minmax(0, 1fr)" }}>
+            <label className={s.fi}><span>Price £</span><input className={s.inp} inputMode="decimal" aria-label="Price" value={price} onChange={(e) => setPrice(e.target.value)} /></label>
+            <label className={s.fi}><span>Link</span><input className={s.inp} placeholder="Paste the listing link" aria-label={`${p?.name} link`} value={link} onChange={(e) => setLink(e.target.value)} /></label>
+          </div>
+        )}
         {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} disabled={saving} onClick={go}>{on ? "Take down" : "Reuploaded"}</button>
+        <button className={s.btnw} disabled={saving || (!on && ever === null) || (fresh && !(pn > 0))} onClick={go}>{on ? "Take down" : ever === false ? "Uploaded" : "Reuploaded"}</button>
       </div>
     </div>,
     document.body,
