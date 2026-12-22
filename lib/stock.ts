@@ -1252,10 +1252,26 @@ export async function setListingLink(rowId: string, link: string | null) {
 
 /** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped.
  *  The listing keeps the link it had last time on that platform. */
-export async function reupload(it: StockItem, platformId: string) {
+/** Has it ever been up on this site? No = the pill's pop-up offers Uploaded (with price and link), not Reuploaded. */
+export async function everOn(itemId: string, platformId: string) {
+  const { count, error } = await supabase.from("stock_item_platforms").select("id", { count: "exact", head: true }).eq("item_id", itemId).eq("platform_id", platformId);
+  if (error) throw error;
+  return (count ?? 0) > 0;
+}
+
+/** Up on a new site (Eryk, 22 Dec; mockup v109): at the item's current price unless changed, with its link. One price per item. */
+export async function uploadToSite(it: StockItem, platformId: string, price: number, link: string | null) {
+  await reupload(it, platformId, link);
+  if (price !== it.current_price) {
+    const { error } = await supabase.from("stock_items").update({ current_price: price }).eq("id", it.id);
+    if (error) throw error;
+  }
+}
+
+export async function reupload(it: StockItem, platformId: string, link?: string | null) {
   const { data: last } = await supabase.from("stock_item_platforms").select("link").eq("item_id", it.id).eq("platform_id", platformId)
     .not("link", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  const { error } = await supabase.from("stock_item_platforms").insert({ item_id: it.id, platform_id: platformId, up_on: todayIso(), link: last?.link ?? null });
+  const { error } = await supabase.from("stock_item_platforms").insert({ item_id: it.id, platform_id: platformId, up_on: todayIso(), link: link !== undefined ? link : last?.link ?? null });
   if (error) throw error;
   if (it.status === "taken_down") {
     const pausedDays = it.paused_on ? dayNo(todayIso()) - dayNo(it.paused_on) : 0;
