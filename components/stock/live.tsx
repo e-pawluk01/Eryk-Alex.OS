@@ -139,7 +139,7 @@ export function PillDialog({ item, data, platformId, onClose, onSaved }: { item:
   };
   // Never been on this site (Eryk, 22 Dec; mockup v109): Uploaded, with the current price and the link.
   const [ever, setEver] = useState<boolean | null>(on ? true : null), [price, setPrice] = useState(item.current_price != null ? String(item.current_price) : "");
-  useEffect(() => { if (!on) everOn(item.id, platformId).then(setEver).catch(() => setEver(true)); }, [on, item.id, platformId]);
+  useEffect(() => { if (!on) everOn(item.id, platformId).then(setEver).catch(() => setError("Couldn’t check this site. Close and try again.")); }, [on, item.id, platformId]);
   const fresh = !on && ever === false, pn = parseFloat(price.replace(/[£,\s]/g, ""));
   useEscape(onClose);
   const go = async () => {
@@ -172,7 +172,7 @@ export function PillDialog({ item, data, platformId, onClose, onSaved }: { item:
           </div>
         )}
         {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} disabled={saving || (!on && ever === null) || (fresh && !(pn > 0))} onClick={go}>{on ? "Take down" : ever === false ? "Uploaded" : "Reuploaded"}</button>
+        <button className={s.btnw} disabled={saving || (!on && ever === null) || (fresh && !(pn > 0))} onClick={go}>{on ? "Take down" : ever ? "Reuploaded" : "Uploaded"}</button>
       </div>
     </div>,
     document.body,

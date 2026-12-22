@@ -151,8 +151,11 @@ export function StockView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Loads can overlap; an older one finishing late must not put old data back.
+  const loadNo = useRef(0), shownNo = useRef(0);
   const refresh = useCallback(async () => {
-    try { setData(await loadStock()); setLoadError(null); }
+    const no = ++loadNo.current;
+    try { const d = await loadStock(); if (no < shownNo.current) return; shownNo.current = no; setData(d); setLoadError(null); }
     catch (e: any) { setLoadError(e?.message || "Couldn't load stock."); }
   }, []);
 
