@@ -71,14 +71,19 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   const sites = item.upload_sites ?? {}, upIds = Object.keys(sites).filter((k) => sites[k].st === "up" && data.platforms.some((p) => p.id === k));
   const [sitePop, setSitePop] = useState<string | null>(null);
   const num = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
-  const upReady = upIds.length > 0 && (num(up.listed) ?? 0) > 0;
-  const uploaded = async () => {
-    if (!upReady || busy) return;
+  // Uploaded (Eryk, 22 Dec): the sites marked uploaded, or if none are yet, the drafted ones. Needs the listed price.
+  const draftIds = Object.keys(sites).filter((k) => sites[k].st === "draft" && data.platforms.some((p) => p.id === k));
+  const goIds = upIds.length ? upIds : draftIds;
+  const upReady = goIds.length > 0 && (num(up.listed) ?? 0) > 0;
+  // Prices are kept as they're typed, so saving a site's pop-up doesn't lose them.
+  const savePrices = () => { updateItem(item.id, { listed_price: num(up.listed), est_sale: num(up.est) }).catch(() => {}); };
+  const uploaded = async (ids = goIds, all = sites) => {
+    if (busy || !ids.length || !((num(up.listed) ?? 0) > 0)) return;
     setBusy(true);
     try {
       const links: Record<string, string> = {};
-      for (const id of upIds) links[id] = cleanLink(sites[id].link ?? "") ?? "";
-      await markUploaded(item, upIds, num(up.listed)!, num(up.est), links); onChanged("Uploaded. Clock started"); onClose(); }
+      for (const id of ids) links[id] = cleanLink(all[id]?.link ?? "") ?? "";
+      await markUploaded(item, ids, num(up.listed)!, num(up.est), links); onChanged("Uploaded. Clock started"); onClose(); }
     catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
     finally { setBusy(false); }
   };
@@ -238,8 +243,8 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
               {item.status === "upload" && (
                 <div className={s.ov} style={{ gap: 14 }}>
                   <div className={s.g2}>
-                    <label className={s.fo}><span>Listed £</span><input className={s.inp} inputMode="decimal" aria-label="Listed price" value={up.listed} onChange={(e) => setUp({ ...up, listed: e.target.value })} /></label>
-                    <label className={s.fo}><span>Est. sale £</span><input className={s.inp} inputMode="decimal" aria-label="Estimated sale" value={up.est} onChange={(e) => setUp({ ...up, est: e.target.value })} /></label>
+                    <label className={s.fo}><span>Listed £</span><input className={s.inp} inputMode="decimal" aria-label="Listed price" value={up.listed} onChange={(e) => setUp({ ...up, listed: e.target.value })} onBlur={savePrices} /></label>
+                    <label className={s.fo}><span>Est. sale £</span><input className={s.inp} inputMode="decimal" aria-label="Estimated sale" value={up.est} onChange={(e) => setUp({ ...up, est: e.target.value })} onBlur={savePrices} /></label>
                   </div>
                 </div>
               )}
@@ -336,7 +341,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         {item.status === "upload" && (
           <div className={s.foot}>
             {trash}<span style={{ flex: 1 }} />
-            <button className={s.btn} style={{ flex: "0 1 200px" }} disabled={!upReady || busy} onClick={uploaded}>Uploaded</button>
+            <button className={s.btn} style={{ flex: "0 1 200px" }} disabled={!upReady || busy} onClick={() => uploaded()}>Uploaded</button>
           </div>
         )}
         {(item.status === "prep" || item.status === "taken_down") && <div className={s.foot}>{trash}</div>}
@@ -384,7 +389,14 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           finally { setBusy(false); }
         }} />}
       {sitePop && <UploadSiteDialog item={item} name={data.platforms.find((p) => p.id === sitePop)?.name ?? ""} site={sites[sitePop] ?? null} onClose={() => setSitePop(null)}
-        onSave={async (v) => { await saveUploadSite(item, sitePop, v); setSitePop(null); onChanged(); }} />}
+        onSave={async (v) => {
+          // Marked uploaded with the price in: the item goes Live with every site marked uploaded (Eryk, 22 Dec).
+          if (v?.st === "up" && (num(up.listed) ?? 0) > 0) {
+            const all = { ...sites, [sitePop]: v };
+            setSitePop(null); await uploaded(Object.keys(all).filter((k) => all[k].st === "up"), all); return;
+          }
+          await saveUploadSite(item, sitePop, v); savePrices(); setSitePop(null);
+          onChanged(v?.st === "up" ? "Marked uploaded. Add the listed price to finish" : undefined); }} />}
       {editing && <EditDialog item={item} data={data} field={editing} onClose={() => setEditing(null)}
         onSaved={() => { setEditing(null); onChanged("Saved"); }} />}
       {selling && <SaleDialog item={item} data={data} onClose={() => setSelling(false)} onSaved={(m) => { setSelling(false); onChanged(m); }} />}
