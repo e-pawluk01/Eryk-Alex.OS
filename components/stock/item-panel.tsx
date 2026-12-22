@@ -12,7 +12,7 @@ import { PhotoFolderDialog } from "./photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, saveUploadSite, UploadSite, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, saveUploadSite, uploadSitesNow, UploadSite, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -68,19 +68,19 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
   // Upload (mockup): ticks for where it went up, its listed price and estimated sale. Uploaded waits until filled in.
   const [up, setUp] = useState<{ listed: string; est: string }>({ listed: item.listed_price != null ? String(item.listed_price) : "", est: item.est_sale != null ? String(item.est_sale) : "" });
   // Each site is set from its pill (Eryk, 20 Dec; mockup v105): drafted or uploaded, with its link. Saved as it's set.
-  const sites = item.upload_sites ?? {}, upIds = Object.keys(sites).filter((k) => sites[k].st === "up" && data.platforms.some((p) => p.id === k));
+  const sites = item.upload_sites ?? {}, marked = (all: Record<string, UploadSite>) => Object.keys(all).filter((k) => data.platforms.some((p) => p.id === k));
   const [sitePop, setSitePop] = useState<string | null>(null);
   const num = (v: string) => { const n = parseFloat(v.replace(/[£,\s]/g, "")); return Number.isFinite(n) ? n : null; };
-  // Uploaded (Eryk, 22 Dec): the sites marked uploaded, or if none are yet, the drafted ones. Needs the listed price.
-  const draftIds = Object.keys(sites).filter((k) => sites[k].st === "draft" && data.platforms.some((p) => p.id === k));
-  const goIds = upIds.length ? upIds : draftIds;
-  const upReady = goIds.length > 0 && (num(up.listed) ?? 0) > 0;
+  // Uploaded (Eryk, 22 Dec): every site marked, drafted or uploaded, goes up together. Needs the listed price.
+  const upReady = marked(sites).length > 0 && (num(up.listed) ?? 0) > 0;
   // Prices are kept as they're typed, so saving a site's pop-up doesn't lose them.
   const savePrices = () => { updateItem(item.id, { listed_price: num(up.listed), est_sale: num(up.est) }).catch(() => {}); };
-  const uploaded = async (ids = goIds, all = sites) => {
-    if (busy || !ids.length || !((num(up.listed) ?? 0) > 0)) return;
+  const uploaded = async (just: Record<string, UploadSite> = {}) => {
+    if (busy || !((num(up.listed) ?? 0) > 0)) return;
     setBusy(true);
     try {
+      const all = { ...(await uploadSitesNow(item.id)), ...just }, ids = marked(all);
+      if (!ids.length) throw new Error("Mark a site first.");
       const links: Record<string, string> = {};
       for (const id of ids) links[id] = cleanLink(all[id]?.link ?? "") ?? "";
       await markUploaded(item, ids, num(up.listed)!, num(up.est), links); onChanged("Uploaded. Clock started"); onClose(); }
@@ -388,12 +388,11 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           } catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
           finally { setBusy(false); }
         }} />}
-      {sitePop && <UploadSiteDialog item={item} name={data.platforms.find((p) => p.id === sitePop)?.name ?? ""} site={sites[sitePop] ?? null} priced={(num(up.listed) ?? 0) > 0} onClose={() => setSitePop(null)}
+      {sitePop && <UploadSiteDialog key={sitePop} item={item} name={data.platforms.find((p) => p.id === sitePop)?.name ?? ""} site={sites[sitePop] ?? null} priced={(num(up.listed) ?? 0) > 0} onClose={() => setSitePop(null)}
         onSave={async (v) => {
-          // Marked uploaded with the price in: the item goes Live with every site marked uploaded (Eryk, 22 Dec).
+          // Marked uploaded with the price in: the item goes Live there and on every other site marked, drafts too (Eryk, 22 Dec).
           if (v?.st === "up" && (num(up.listed) ?? 0) > 0) {
-            const all = { ...sites, [sitePop]: v };
-            setSitePop(null); await uploaded(Object.keys(all).filter((k) => all[k].st === "up"), all); return;
+            setSitePop(null); await uploaded({ [sitePop]: v }); return;
           }
           await saveUploadSite(item, sitePop, v); savePrices(); setSitePop(null);
           onChanged(v?.st === "up" ? "Marked uploaded. Add the listed price to finish" : undefined); }} />}

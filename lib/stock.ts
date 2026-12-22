@@ -126,7 +126,7 @@ export interface StockItem {
   /** Came free in the batch (Eryk, 14 Dec): £0, code like FL3-E1, takes no share of the costs. was_code: its paid code, to go back to. */
   free: boolean;
   was_code: string | null;
-  /** Upload, per site (Eryk, 20 Dec): drafted or uploaded, and the link. Uploaded takes the "up" ones live. */
+  /** Upload, per site (Eryk, 20 Dec): drafted or uploaded, and the link. Uploaded takes them all live. */
   upload_sites: Record<string, UploadSite>;
   pieces: number;
   piece: number;
@@ -1153,9 +1153,17 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
 export type UploadSite = { st: "draft" | "up"; link?: string | null };
 export const hasDraft = (it: StockItem) => it.status === "upload" && Object.values(it.upload_sites ?? {}).some((x) => x.st === "draft");
 
+/** The sites as saved right now. The page's copy can be a moment behind, and saving over that lost the other site's draft. */
+export async function uploadSitesNow(itemId: string): Promise<Record<string, UploadSite>> {
+  const { data, error } = await supabase.from("stock_items").select("status, upload_sites").eq("id", itemId).single();
+  if (error) throw error;
+  if (data.status !== "upload") throw new Error("It’s no longer in Upload. Refresh the page.");
+  return { ...(data.upload_sites ?? {}) };
+}
+
 /** Upload: save one site's state from its pill pop-up (null clears it). */
 export async function saveUploadSite(it: StockItem, platformId: string, site: UploadSite | null) {
-  const next = { ...(it.upload_sites ?? {}) };
+  const next = await uploadSitesNow(it.id);
   if (site) next[platformId] = site; else delete next[platformId];
   const { error } = await supabase.from("stock_items").update({ upload_sites: next }).eq("id", it.id);
   if (error) throw error;
@@ -1250,8 +1258,6 @@ export async function setListingLink(rowId: string, link: string | null) {
   if (error) throw error;
 }
 
-/** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped.
- *  The listing keeps the link it had last time on that platform. */
 /** Has it ever been up on this site? No = the pill's pop-up offers Uploaded (with price and link), not Reuploaded. */
 export async function everOn(itemId: string, platformId: string) {
   const { count, error } = await supabase.from("stock_item_platforms").select("id", { count: "exact", head: true }).eq("item_id", itemId).eq("platform_id", platformId);
@@ -1268,6 +1274,8 @@ export async function uploadToSite(it: StockItem, platformId: string, price: num
   }
 }
 
+/** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped.
+ *  The listing keeps the link it had last time on that platform. */
 export async function reupload(it: StockItem, platformId: string, link?: string | null) {
   const { data: last } = await supabase.from("stock_item_platforms").select("link").eq("item_id", it.id).eq("platform_id", platformId)
     .not("link", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
