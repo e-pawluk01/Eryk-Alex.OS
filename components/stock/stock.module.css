@@ -114,7 +114,9 @@
 .tick[aria-pressed="true"] { color: #fff !important; }
 .box { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid rgba(255,255,255,.25); display: grid; place-items: center; }
 .tick[aria-pressed="true"] .box { background: #fff; border-color: #fff; }
+.tick:disabled { opacity: .35; cursor: not-allowed; }
 .tick[aria-pressed="true"] .box::after { content: ""; width: 10px; height: 5px; border-left: 2.5px solid #000; border-bottom: 2.5px solid #000; transform: rotate(-45deg) translate(1px, -1px); }
+.tick:disabled { opacity: .35; cursor: not-allowed; }
 
 .mf { display: flex; gap: 8px; flex: none; }
 .btn, .btnw { flex: 1; min-height: 40px; padding: 10px 16px; font-size: 10px !important; font-weight: 700 !important; letter-spacing: .16em; text-transform: uppercase; border-radius: 8px; }

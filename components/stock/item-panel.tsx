@@ -388,7 +388,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           } catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
           finally { setBusy(false); }
         }} />}
-      {sitePop && <UploadSiteDialog item={item} name={data.platforms.find((p) => p.id === sitePop)?.name ?? ""} site={sites[sitePop] ?? null} onClose={() => setSitePop(null)}
+      {sitePop && <UploadSiteDialog item={item} name={data.platforms.find((p) => p.id === sitePop)?.name ?? ""} site={sites[sitePop] ?? null} priced={(num(up.listed) ?? 0) > 0} onClose={() => setSitePop(null)}
         onSave={async (v) => {
           // Marked uploaded with the price in: the item goes Live with every site marked uploaded (Eryk, 22 Dec).
           if (v?.st === "up" && (num(up.listed) ?? 0) > 0) {
@@ -530,7 +530,7 @@ function Dropdown({ label, value, options, onPick }: { label: string; value: str
 }
 
 /** Upload: one site's pop-up from its pill (mockup v105). Drafted or Uploaded (tap again to clear); the link once uploaded. */
-function UploadSiteDialog({ item, name, site, onClose, onSave }: { item: StockItem; name: string; site: UploadSite | null; onClose: () => void; onSave: (v: UploadSite | null) => Promise<void> }) {
+function UploadSiteDialog({ item, name, site, priced, onClose, onSave }: { item: StockItem; name: string; site: UploadSite | null; priced: boolean; onClose: () => void; onSave: (v: UploadSite | null) => Promise<void> }) {
   const [st, setSt] = useState<"" | "draft" | "up">(site?.st ?? ""), [link, setLink] = useState(site?.link ?? ""), [saving, setSaving] = useState(false), [error, setError] = useState<string | null>(null);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
   const go = async () => {
@@ -546,7 +546,7 @@ function UploadSiteDialog({ item, name, site, onClose, onSave }: { item: StockIt
         <div className={s.mitem}><span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span><span className={s.mname}>{item.name}</span></div>
         <div className={s.cbrow} role="radiogroup" aria-label={name}>
           {([["draft", "Drafted"], ["up", "Uploaded"]] as const).map(([v, t]) => (
-            <button key={v} type="button" role="radio" aria-checked={st === v} aria-pressed={st === v} className={s.tick} onClick={() => setSt(st === v ? "" : v)}>{t}<span className={s.box} /></button>
+            <button key={v} type="button" role="radio" aria-checked={st === v} aria-pressed={st === v} className={s.tick} disabled={v === "up" && !priced && st !== "up"} title={v === "up" && !priced ? "Set the listed price first" : undefined} onClick={() => setSt(st === v ? "" : v)}>{t}<span className={s.box} /></button>
           ))}
         </div>
         {st === "up" && <label className={s.fi}><span>Link</span><input className={s.inp} placeholder="Paste the listing link" aria-label={`${name} link`} value={link} onChange={(e) => setLink(e.target.value)} /></label>}
