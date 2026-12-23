@@ -161,6 +161,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         <div className={s.shead}>
           <div className={s.idrow}>
             <span className={s.mono}>{item.code}{item.sku ? ` · ${item.sku}` : ""}</span>
+            <OpenLinks item={item} data={data} />
             {/* Generate: Generating… / Failed in the header (Eryk, 30 Nov) */}
             {/* Warehouse shipping still to type (Alex, 3 Dec): the pill opens the bill */}
             {item.wh_ship_due && item.status === "paid" && <button className={cx(s.chip, s.warn)} style={{ marginLeft: 10, border: 0, cursor: "pointer" }} onClick={() => setShipPop(true)}>Shipping due</button>}
@@ -877,5 +878,26 @@ function ShippingDialog({ item, data, onClose, onSaved }: { item: StockItem; dat
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Open ↗ (mockup): the item's listing links; one opens straight away, several give a menu. Closes on any outside click. */
+function OpenLinks({ item, data }: { item: StockItem; data: StockData }) {
+  const links = data.up.filter((u) => u.item_id === item.id && u.link).map((u) => ({ id: u.platform_id, name: data.platforms.find((p) => p.id === u.platform_id)?.name ?? "Listing", link: u.link! }));
+  const [open, setOpen] = useState(false), ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const k = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", k); return () => document.removeEventListener("mousedown", k);
+  }, [open]);
+  if (!links.length) return null;
+  if (links.length === 1) return <a className={s.openlk} href={links[0].link} target="_blank" rel="noopener noreferrer">Open ↗</a>;
+  return (
+    <span ref={ref} className={s.owrap} style={{ marginLeft: 10 }}>
+      <button type="button" className={s.openlk} style={{ marginLeft: 0 }} aria-expanded={open} onClick={() => setOpen(!open)}>Open ↗</button>
+      {open && <span className={s.omenu} style={{ left: 0, right: "auto" }} role="menu">{links.map((l) => (
+        <a key={l.id} role="menuitem" className={s.omi} href={l.link} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>{l.name} ↗</a>
+      ))}</span>}
+    </span>
   );
 }
