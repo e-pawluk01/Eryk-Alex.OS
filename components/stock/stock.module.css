@@ -481,7 +481,8 @@
 .omenu .omd { height: 1px; margin: 4px 6px; background: rgba(255,255,255,.08); }
 
 /* Open ↗ (mockup): the listing links in the item header */
-.openlk { margin-left: 10px; font-size: 11px; color: var(--fg); background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 3px 8px; text-decoration: none; cursor: pointer; }
+.openlk { display: inline-flex; align-items: center; gap: 3px; margin-left: 10px; font-size: 11px; color: var(--fg); background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 3px 8px; text-decoration: none; cursor: pointer; }
 .openlk:hover { border-color: rgba(255,255,255,.3); }
 .omi { white-space: nowrap; padding: 8px 10px; border-radius: 7px; color: var(--fg); font-size: 12px; text-decoration: none; }
 .omi:hover { background: rgba(255,255,255,.08); }
+.oarr { width: 12px; height: 12px; stroke-width: 2.25; }
