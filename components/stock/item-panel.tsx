@@ -4,7 +4,7 @@
 // Prep (job ticks + measuring form) and Photos. Tabs: Overview, Photos, Details (+ history).
 import { Fragment, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal, EyeOff, Trash2 } from "lucide-react";
+import { X, Calendar, Ship, Truck, Package, Tag, History, Camera, ChevronDown, Check, Wind, Scissors, Ruler, Pencil, Folder, MoreHorizontal, EyeOff, Trash2, ArrowUpRight } from "lucide-react";
 import { OrderRefundedDialog } from "./batches";
 import { SaleDialog, HowPill } from "./sold";
 import { photoFolder, itemPhotos, FolderState } from "@/lib/photos";
@@ -891,12 +891,12 @@ function OpenLinks({ item, data }: { item: StockItem; data: StockData }) {
     document.addEventListener("mousedown", k); return () => document.removeEventListener("mousedown", k);
   }, [open]);
   if (!links.length) return null;
-  if (links.length === 1) return <a className={s.openlk} href={links[0].link} target="_blank" rel="noopener noreferrer">Open ↗</a>;
+  if (links.length === 1) return <a className={s.openlk} href={links[0].link} target="_blank" rel="noopener noreferrer">Open<ArrowUpRight className={s.oarr} /></a>;
   return (
     <span ref={ref} className={s.owrap} style={{ marginLeft: 10 }}>
-      <button type="button" className={s.openlk} style={{ marginLeft: 0 }} aria-expanded={open} onClick={() => setOpen(!open)}>Open ↗</button>
+      <button type="button" className={s.openlk} style={{ marginLeft: 0 }} aria-expanded={open} onClick={() => setOpen(!open)}>Open<ArrowUpRight className={s.oarr} /></button>
       {open && <span className={s.omenu} style={{ left: 0, right: "auto" }} role="menu">{links.map((l) => (
-        <a key={l.id} role="menuitem" className={s.omi} href={l.link} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>{l.name} ↗</a>
+        <a key={l.id} role="menuitem" className={s.omi} href={l.link} target="_blank" rel="noopener noreferrer" onClick={() => setOpen(false)}>{l.name}</a>
       ))}</span>}
     </span>
   );
