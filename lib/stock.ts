@@ -1346,6 +1346,12 @@ export async function recordBundle(its: StockItem[], b: { total: number; platfor
 /** A platform it's still up on after the sale: ticked off once taken down there. */
 export async function soldTakenDown(it: StockItem, platformId: string, data: StockData) { await closeUp(it.id, null, [platformId], data); }
 
+/** A sale's fees or shipping, added or corrected after the sale (Eryk, 27 Dec; mockup v110). */
+export async function saveSaleCost(saleId: string, field: "fees" | "shipping", value: number | null) {
+  const { error } = await supabase.from("stock_sales").update({ [field]: value }).eq("id", saleId);
+  if (error) throw error;
+}
+
 /** Returned: the sale is undone (kept, marked returned) and the item goes back to Upload to be relisted. */
 export async function returnSale(it: StockItem, data: StockData) {
   const sale = data.sales.find((x) => x.item_id === it.id);
