@@ -12,7 +12,7 @@ import { PhotoFolderDialog } from "./photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, saveUploadSite, uploadSitesNow, UploadSite, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, saveUploadSite, uploadSitesNow, UploadSite, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem, saveSaleCost } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -281,7 +281,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
                 row("Sold for", gbp(sale.sold_price)),
                 row("How it sold", sale.bundle_code ? `Bundle ${sale.bundle_code} · ${sale.how_sold ?? ""}` : (() => { const h = howSold(item, sale.sold_price); return `${sale.how_sold ?? h.label}${h.pct != null ? ` · ${h.pct}% of listed` : ""}`; })()),
                 row("Platform", pname(sale.platform_id)),
-                row("Fees", gbp(sale.fees ?? 0)), row("Shipping", gbp(sale.shipping ?? 0)),
+                row("Fees", gbp(sale.fees ?? 0), "fees"), row("Shipping", gbp(sale.shipping ?? 0), "shipping"),
                 item.item_cost != null ? row("Profit", gbp(sale.sold_price - item.item_cost - (sale.fees ?? 0) - (sale.shipping ?? 0))) : null,
               ])}
               {group("Dates", [row("Added", item.date_added ? dateLabel(item.date_added) : null)])}
@@ -650,19 +650,21 @@ function PrepForm({ item, data, notes, setNotes, saveNotes, onChanged }: {
   );
 }
 
-type EditField = "name" | "category_id" | "brand" | "bought_on" | "size" | "paid" | "non_gbp_fee" | "purchase_fee" | "item_cost";
+type EditField = "name" | "category_id" | "brand" | "bought_on" | "size" | "paid" | "non_gbp_fee" | "purchase_fee" | "item_cost" | "fees" | "shipping";
 const EDIT_LABEL: Record<EditField, string> = {
   name: "Name", category_id: "Category", brand: "Brand", bought_on: "Bought on", size: "Size",
-  paid: "Paid", non_gbp_fee: "Non-GBP fee", purchase_fee: "Purchase fee", item_cost: "Item cost",
+  paid: "Paid", non_gbp_fee: "Non-GBP fee", purchase_fee: "Purchase fee", item_cost: "Item cost", fees: "Fees", shipping: "Shipping",
 };
-const MONEY: EditField[] = ["paid", "non_gbp_fee", "purchase_fee", "item_cost"];
+const MONEY: EditField[] = ["paid", "non_gbp_fee", "purchase_fee", "item_cost", "fees", "shipping"];
+const SALE: EditField[] = ["fees", "shipping"]; // saved on the sale, not the item (Eryk, 27 Dec)
 
 /** Change one detail (mockup v124): the item, one field filled with its current value, Save. */
 function EditDialog({ item, data, field, onClose, onSaved }: {
   item: StockItem; data: StockData; field: EditField; onClose: () => void; onSaved: () => void;
 }) {
-  const money = MONEY.includes(field);
-  const start = field === "category_id" ? (item.category_id ?? "") : money ? (item[field] != null ? Number(item[field]).toFixed(2) : "") : ((item[field] as string | null) ?? "");
+  const money = MONEY.includes(field), sale = SALE.includes(field) ? data.sales.find((x) => x.item_id === item.id) : undefined;
+  const cur = sale ? sale[field as "fees" | "shipping"] : SALE.includes(field) ? null : (item as any)[field];
+  const start = field === "category_id" ? (item.category_id ?? "") : money ? (cur != null ? Number(cur).toFixed(2) : "") : (((item as any)[field] as string | null) ?? "");
   const [v, setV] = useState<string>(start);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -683,7 +685,10 @@ function EditDialog({ item, data, field, onClose, onSaved }: {
     else if (!value) { if (field === "name") return setError("It needs a name"); value = null; }
     setSaving(true);
     setError(null);
-    try { await updateItem(item.id, { [field]: value } as Parameters<typeof updateItem>[1]); onSaved(); }
+    try {
+      if (sale) await saveSaleCost(sale.id, field as "fees" | "shipping", value as number);
+      else await updateItem(item.id, { [field]: value } as Parameters<typeof updateItem>[1]);
+      onSaved(); }
     catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); }
   };
 
