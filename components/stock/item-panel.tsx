@@ -12,7 +12,7 @@ import { PhotoFolderDialog } from "./photos";
 import { ListingBody } from "./generate";
 import { LiveOverview, PlatformPills, LiveFoot, StageDialog, PillDialog } from "./live";
 import { PaidByPick, walletPay } from "./wallet";
-import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, saveUploadSite, uploadSitesNow, UploadSite, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem, saveSaleCost } from "@/lib/stock";
+import { StockData, StockItem, LogEntry, Needs, Job, saveNotes, itemHistory, logLine, trackingUrl, gbp, atHome, checkItems, costsWaiting, setJobDone, setNeed, setFree, updateItem, landedCosts, sendInvoice, genState, aiPhotoNames, setAiPhotos, markUploaded, cleanLink, saveUploadSite, uploadSitesNow, UploadSite, Stage, addShipping, shipShare, howSold, returnSale, soldTakenDown, stageReached, STAGE_NAME, REMOVED, lossOf, removeItem, restoreItem, saveSaleCost } from "@/lib/stock";
 import { StatusChip, BatchTag, PiecePill, FloorIcon, ModalHead, Confirmation, cx, dateLabel } from "./ui";
 import { NeedTicks } from "./batches";
 import s from "./stock.module.css";
@@ -88,11 +88,12 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
     finally { setBusy(false); }
   };
 
+  const waiting = batch ? costsWaiting(batch, data) : null;
   // To check, one item at a time (mockup ic-dam / ic-kept / ic-ready)
-  const check = async (o: Parameters<typeof checkItems>[2] extends Map<string, infer O> ? O : never, msg: string) => {
+  const check = async (o: Parameters<typeof checkItems>[1] extends Map<string, infer O> ? O : never, msg: string) => {
     if (!batch || busy) return;
     setBusy(true);
-    try { await checkItems(batch, data, new Map([[item.id, o]])); setPop(null); onChanged(msg); }
+    try { await checkItems(batch, new Map([[item.id, o]])); setPop(null); onChanged(msg); }
     catch (e: any) { onChanged(e?.message || "Couldn't save it."); }
     finally { setBusy(false); }
   };
@@ -164,7 +165,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
             <OpenLinks item={item} data={data} />
             {/* Generate: Generating… / Failed in the header (Eryk, 30 Nov) */}
             {/* Warehouse shipping still to type (Alex, 3 Dec): the pill opens the bill */}
-            {item.wh_ship_due && item.status === "paid" && <button className={cx(s.chip, s.warn)} style={{ marginLeft: 10, border: 0, cursor: "pointer" }} onClick={() => setShipPop(true)}>Shipping due</button>}
+            {item.wh_ship_due && isOrder && <button className={cx(s.chip, s.warn)} style={{ marginLeft: 10, border: 0, cursor: "pointer" }} onClick={() => setShipPop(true)}>Shipping due</button>}
             {/* Sold but still live elsewhere (Eryk, 8 Dec; mockup v63): the pill until each platform is ticked off */}
             {stillUp.length > 0 && <span className={cx(s.chip, s.warn)} style={{ marginLeft: 10 }}>To take down</span>}
             {gen?.state === "generating" && <span className={s.chip} style={{ "--c": "#8a8f98", marginLeft: 10 } as React.CSSProperties} role="status">Generating…</span>}
@@ -354,9 +355,9 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
         )}
         {item.status === "to_check" && (
           <div className={s.foot}>
-            <button className={s.btn} disabled={busy} onClick={() => check({ out: "damaged", refund: null }, "Marked damaged")}>Damaged</button>
-            <button className={s.btn} disabled={busy} onClick={() => setPop("kept")}>Kept</button>
-            <button className={s.btnw} disabled={busy} onClick={() => setPop("ready")}>Ready</button>
+            <button className={s.btn} disabled={busy || !!waiting} title={waiting ?? undefined} onClick={() => check({ out: "damaged", refund: null }, "Marked damaged")}>Damaged</button>
+            <button className={s.btn} disabled={busy || !!waiting} title={waiting ?? undefined} onClick={() => setPop("kept")}>Kept</button>
+            <button className={s.btnw} disabled={busy || !!waiting} title={waiting ?? undefined} onClick={() => setPop("ready")}>Ready</button>
           </div>
         )}
       </aside>
@@ -369,7 +370,7 @@ export function ItemPanel({ item, data, onClose, onChanged, onOpenInbox, onGener
           setBusy(true);
           try {
             const cost = landedCosts(batch, data.items, data.settings.floorMarkup).get(item.id)?.item_cost ?? 0;
-            await checkItems(batch, data, new Map([[item.id, { out: "kept", by }]]));
+            await checkItems(batch, new Map([[item.id, { out: "kept", by }]]));
             setPop(null);
             try { await sendInvoice(item.id); setSent({ cost, to: by }); onChanged(); }
             catch (e: any) { onChanged(`Kept by ${by}. Invoice not sent: ${e?.message}`); }
@@ -858,10 +859,11 @@ function ShippingDialog({ item, data, onClose, onSaved }: { item: StockItem; dat
   const [error, setError] = useState<string | null>(null);
   const yen = Math.round(parseFloat(v.replace(/[¥,\s]/g, "")));
   const save = async () => {
-    if (!(yen > 0) || saving) return;
+    if (!(yen >= 0) || saving) return;
     setSaving(true); setError(null);
     try {
-      if (by === "wallet") {
+      if (yen === 0) { await addShipping(item, 0); onSaved("No warehouse shipping"); }
+      else if (by === "wallet") {
         const w = walletPay(data, yen);
         if ("short" in w) { setError(w.short); setSaving(false); return; }
         await addShipping(item, yen, { kind: "wallet", rate: w.rate }); onSaved("Shipping paid from the wallet");
@@ -879,7 +881,7 @@ function ShippingDialog({ item, data, onClose, onSaved }: { item: StockItem; dat
         <label className={s.fi}><span>Shipping ¥</span><input className={s.inp} inputMode="numeric" aria-label="Shipping in yen" value={v} onChange={(e) => setV(e.target.value)} autoFocus /></label>
         <PaidByPick value={by} onChange={setBy} data={data} />
         {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} disabled={!(yen > 0) || saving} onClick={save}>Save</button>
+        <button className={s.btnw} disabled={!(yen >= 0) || saving} onClick={save}>Save</button>
       </div>
     </div>,
     document.body,

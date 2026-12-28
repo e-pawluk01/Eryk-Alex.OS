@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet, Pencil } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
-import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
+import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, costsWaiting, CheckOutcome, Needs, gbp, sendInvoice,
   batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek, batchArchived, addBatchItem, saveOrderNo } from "@/lib/stock";
 import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -16,6 +16,12 @@ const ACTIVE: StockBatch["status"][] = ["pending", "collecting", "shipped", "arr
 /** The one thing to do next with a batch (mockup bAct): Ship, then Arrived, then Check. */
 export const batchAction = (b: StockBatch) => claimOpen(b) ? "Refund" :
   b.status === "collecting" || b.status === "pending" ? "Ship" : b.status === "shipped" ? "Arrived" : b.status === "arrived" ? "Check" : null;
+
+/** Check stays greyed out until every cost it needs is in; hover says what's missing. */
+const held = (b: StockBatch, data: StockData) => {
+  const why = batchAction(b) === "Check" ? costsWaiting(b, data) : null;
+  return { disabled: !!why, title: why ?? undefined };
+};
 
 export function BatchList({ data, onOpen, onAction }: {
   data: StockData;
@@ -34,7 +40,7 @@ export function BatchList({ data, onOpen, onAction }: {
         <span className={s.pr}>{t.est ? <span className={s.est}>~{gbp(t.total)}</span> : gbp(t.total)}</span>
         <span className={s.sub}>{differenceInCalendarDays(today, parseISO(batchSince(b)))}d</span>
         {batchAction(b)
-          ? <button className={s.btn} onClick={(e) => { e.stopPropagation(); onAction(b); }}>{batchAction(b)}</button>
+          ? <button className={s.btn} {...held(b, data)} onClick={(e) => { e.stopPropagation(); onAction(b); }}>{batchAction(b)}</button>
           : <span><ReturnPill batch={b} data={data} short /></span>}
       </div>
     );
@@ -225,7 +231,7 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
           )}
         </div>
         {batchAction(batch) && (
-          <div className={s.foot}><button className={s.btn} onClick={() => onAction(batch)}>{batchAction(batch)}</button></div>
+          <div className={s.foot}><button className={s.btn} {...held(batch, data)} onClick={() => onAction(batch)}>{batchAction(batch)}</button></div>
         )}
       </aside>
       {confirming && <ConfirmPaymentDialog payment={confirming} data={data} onClose={() => setConfirming(null)} onSaved={(msg) => { setConfirming(null); onChanged(msg); }} />}
@@ -523,6 +529,9 @@ export function ShipDialog({ batch, reopen = true, currency, onClose, onShipped 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // Every cost has to be typed (0 when there's none), so a blank never counts as £0.
+  const missing = [f.shipping_paid, f.shipping_non_gbp_fee, f.shipping_purchase_fee, ...(currency ? [f.shipping_yen] : [])].some((v) => money(v) == null);
+
   const save = async () => {
     if (saving || !f.shipped_on) return;
     setSaving(true);
@@ -563,7 +572,7 @@ export function ShipDialog({ batch, reopen = true, currency, onClose, onShipped 
         </div>
         <label className={s.fi}><span>Tracking</span><input className={s.inp} value={f.tracking} onChange={set("tracking")} aria-label="Tracking number" /></label>
         {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} disabled={saving || !f.shipped_on} onClick={save}>Save</button>
+        <button className={s.btnw} disabled={saving || !f.shipped_on || missing} onClick={save}>Save</button>
       </div>
     </div>,
     document.body,
@@ -663,7 +672,7 @@ export function CheckDialog({ batch, data, onClose, onSaved }: {
         const x = get(i.id);
         return [i.id, x.out === "ready" ? { out: "ready", needs: x.needs } : x.out === "kept" ? { out: "kept", by: x.by! } : { out: "damaged", refund: money(x.refund) }];
       }));
-      await checkItems(batch, data, outcomes);
+      await checkItems(batch, outcomes);
       // Kept items: email each one's invoice (a PDF) to whoever kept it.
       const kept = its.filter((i) => get(i.id).out === "kept");
       const failed: string[] = [];
