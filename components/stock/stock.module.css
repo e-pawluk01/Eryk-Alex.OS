@@ -38,6 +38,7 @@
 .r .nm .chip { flex: none; }
 /* "1 of 14": one width, and in the list pinned to the right of the name column, so every pill lines up (Eryk, 30 Nov) */
 .ppill { margin-left: 6px; min-width: 64px; justify-content: center; }
+.ppill.fr { min-width: 0; }
 .r .nm .ppill { margin-left: auto; padding-left: 9px; }
 .r .nm { padding-right: 28px; } /* room between the pill and Status (Eryk, 30 Nov) */
 .r .nmt { margin-right: 10px; }
@@ -108,12 +109,14 @@
 .ddm button { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--fg) !important; font-size: 13px; text-align: left; }
 .ddm button:hover { background: rgba(255,255,255,.08); }
 
-.jobs { display: flex; gap: 28px; }
+.jobs { display: flex; gap: 28px; align-items: center; }
 .tick { display: inline-flex; align-items: center; gap: 10px; background: none; border: 0; padding: 6px 0; color: var(--muted) !important; }
 .tick[aria-pressed="true"] { color: #fff !important; }
 .box { width: 22px; height: 22px; border-radius: 7px; border: 1.5px solid rgba(255,255,255,.25); display: grid; place-items: center; }
 .tick[aria-pressed="true"] .box { background: #fff; border-color: #fff; }
+.tick:disabled { opacity: .35; cursor: not-allowed; }
 .tick[aria-pressed="true"] .box::after { content: ""; width: 10px; height: 5px; border-left: 2.5px solid #000; border-bottom: 2.5px solid #000; transform: rotate(-45deg) translate(1px, -1px); }
+.tick:disabled { opacity: .35; cursor: not-allowed; }
 
 .mf { display: flex; gap: 8px; flex: none; }
 .btn, .btnw { flex: 1; min-height: 40px; padding: 10px 16px; font-size: 10px !important; font-weight: 700 !important; letter-spacing: .16em; text-transform: uppercase; border-radius: 8px; }
@@ -165,7 +168,7 @@
 .ov { display: flex; flex-direction: column; gap: 24px; }
 .irow { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--fg); }
 .irow > svg { color: var(--dim); flex: none; }
-.notes { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 150px; }
+.notes { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 240px; } /* bigger (Eryk, 14 Dec) */
 .notes textarea { flex: 1; resize: none; line-height: 1.5; background: rgba(255,255,255,.02); border-color: rgba(255,255,255,.06); font-family: inherit; }
 .strip { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-top: auto; flex: none; }
 .strip > div { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 6px; font-size: 13px; text-align: center; min-width: 0; }
@@ -203,16 +206,21 @@
 .empty2 .eic { width: 56px; height: 56px; border-radius: 999px; display: grid; place-items: center; background: rgba(255,255,255,.04); border: 1px solid var(--line); color: var(--muted); }
 .empty2 .et { font-size: 15px; font-weight: 500; color: var(--fg); }
 .empty2 .sub { max-width: 240px; }
+.empty2 .btn { flex: none; margin-top: 6px; min-width: 180px; }
 .foot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 0 28px 22px; pointer-events: none; }
 .foot > * { pointer-events: auto; }
 .foot .btn { flex: 1; background: #171717; border: 1px solid rgba(255,255,255,.18); color: #fff !important; backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); box-shadow: 0 10px 30px rgba(0,0,0,.5); display: grid; place-items: center; text-decoration: none; }
 .foot .btn:hover { background: #262626; } /* solid, not see-through (Eryk, 25 Nov) */
+.foot .ib { background: #171717; border-color: rgba(255,255,255,.18); color: #fff !important; backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%); box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.foot .ib:hover { background: #262626; } /* the icon buttons match (Eryk, 15 Dec) */
 
 /* "Shipped 25 Nov"-style fields in the Ship pop-up: label inside the box */
 .fi { display: flex; align-items: center; gap: 10px; min-width: 0; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 8px; padding: 0 10px; cursor: text; }
 .fi > span { flex: none; font-size: 12px; color: var(--dim); white-space: nowrap; }
 .fi > .inp { flex: 1; min-width: 0; border: 0; background: none; padding: 9px 0; border-radius: 0; }
 .fi:focus-within { border-color: rgba(255,255,255,.22); }
+.fiLink { flex: none; display: flex; color: var(--dim); }
+.fiLink:hover { color: var(--fg); }
 .modal.gapsm { gap: 20px; }
 .modal.gapsm .g2 { gap: 8px; }
 .modal.gapsm > .btnw { flex: none; }
@@ -293,8 +301,23 @@
 .pimg.pick.pk { border-color: rgba(255,255,255,.6); }
 .pimg.pick.pk .box { background: #fff; border-color: #fff; }
 .pimg.pick.pk .box::after { content: ""; width: 9px; height: 5px; border-left: 2.2px solid #000; border-bottom: 2.2px solid #000; transform: rotate(-45deg) translate(1px,-1px); }
-.inbox { display: flex; flex-direction: column; gap: 26px; }
-.igroup { display: flex; flex-direction: column; gap: 12px; }
+/* Photo inbox, photo-pipeline style (Eryk, 15 Dec): tick photos (white ring, round tick, the rest fade), item tiles at the front. */
+.ibp, .ibt { cursor: pointer; transition: opacity .15s; }
+.ibp.ibDim { opacity: .4; }
+.ibp.ibOn { border-color: #fff; box-shadow: 0 0 0 2px #fff; }
+.ibk { position: absolute; top: 8px; right: 8px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4); background: rgba(0,0,0,.2); display: grid; place-items: center; }
+.ibOn .ibk { background: #fff; border-color: #fff; }
+.ibOn .ibk::after { content: ""; width: 8px; height: 4px; border-left: 2px solid #000; border-bottom: 2px solid #000; transform: rotate(-45deg) translate(1px, -1px); }
+.ibt { border-color: rgba(255,255,255,.2); text-align: left; }
+.ibt img { opacity: .6; }
+.ibt::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgba(0,0,0,.8), rgba(0,0,0,.2) 50%, transparent); }
+.ibc { position: absolute; z-index: 1; top: 8px; right: 8px; padding: 2px 7px; border-radius: 6px; background: rgba(255,255,255,.2); border: 1px solid rgba(255,255,255,.3); font-size: 11px; color: #fff; font-variant-numeric: tabular-nums; }
+.ibn { position: absolute; z-index: 1; left: 8px; right: 8px; bottom: 8px; display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: rgba(255,255,255,.7); }
+.ibn > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ibn b { color: #fff; font-weight: 600; font-size: 12px; }
+.ibx { position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%; border: 0; padding: 0; background: rgba(0,0,0,.8); color: #fff; font-size: 10px; display: grid; place-items: center; }
+.ibbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center; }
+.ibbar > .btn, .ibbar > .btnw { flex: none; padding-left: 28px; padding-right: 28px; }
 .center { flex: 1; display: grid; place-items: center; text-align: center; }
 
 /* Payments, refunds and the wallet (mockup: Stock Payments Prototype, 27–29 Nov) */
@@ -350,6 +373,7 @@
 .stl { font-size: 13px; color: var(--fg); margin-right: 4px; }
 .pchip { font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 0; background: rgba(255,255,255,.05); color: #5a5a5a !important; cursor: pointer; }
 .pchip.on { background: color-mix(in srgb, #199e70 22%, transparent); color: color-mix(in srgb, #199e70 55%, #fff) !important; }
+.pchip.dr { background: transparent; box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); color: var(--muted) !important; } /* drafted on that site (Eryk, 20 Dec) */
 .sug { display: flex; gap: 8px; flex-wrap: wrap; }
 .sug span { font-size: 12px; padding: 5px 10px; border-radius: 7px; border: 1px solid rgba(255,255,255,.12); color: var(--muted); }
 .sug span b { color: var(--fg); font-weight: 600; margin-left: 4px; }
@@ -420,3 +444,45 @@
 .tms { color: var(--muted); font-size: 12px; min-width: 28px; }
 .ledit { font-size: 13px; line-height: 1.55; resize: none; flex: none; }
 .phint { font-size: 11px; color: var(--dim); line-height: 1.5; flex: none; }
+
+/* Item lists (Eryk, 13 Dec sketch): every column but Item the same width; everything but the name centred.
+   Batch = the batch number (source colour) with the piece of a bundle beside it. Tick column only on Generate. */
+.tbl .rowh, .tbl .r { grid-template-columns: 16px minmax(0,1fr) minmax(0,2.6fr) repeat(6, minmax(0,1fr)); }
+.tbl.nock .rowh, .tbl.nock .r { grid-template-columns: minmax(0,1fr) minmax(0,2.6fr) repeat(6, minmax(0,1fr)); }
+.tbl.noinfo .rowh, .tbl.noinfo .r { grid-template-columns: 16px minmax(0,1fr) minmax(0,2.6fr) repeat(5, minmax(0,1fr)); }
+.tbl.nock.noinfo .rowh, .tbl.nock.noinfo .r { grid-template-columns: minmax(0,1fr) minmax(0,2.6fr) repeat(5, minmax(0,1fr)); }
+.tbl .rowh > .lbl { text-align: center; }
+.tbl .rowh > .lbl.l { text-align: left; }
+.tbl .r .id { text-align: center; }
+.tbl .r .nm { padding-right: 0; }
+.tbl .r .st, .tbl .r .info, .tbl .r .plat { display: flex; justify-content: center; }
+.r .pc { display: grid; grid-template-columns: auto 64px; justify-content: center; justify-items: center; align-items: center; gap: 6px; }
+.r .pc.solo { grid-template-columns: auto; }
+.r .pc .ppill { margin: 0; }
+.bnum { min-width: 26px; justify-content: center; }
+@media (max-width: 720px) {
+  .tbl .r, .tbl.nock .r, .tbl.noinfo .r, .tbl.nock.noinfo .r { grid-template-columns: 1fr auto; }
+  .tbl.nock .r > .id { display: block; text-align: left; }
+  .tbl .r .st { justify-content: flex-end; } .tbl .r .info { justify-content: flex-start; }
+  .r .pc { display: none; }
+}
+/* Batch tables: everything centred too */
+.brow2 > *, .brow2 .chip, .brow2 .btn, .brow2 > :last-child { justify-self: center; text-align: center; }
+/* Settings → prompt → Format: placeholders as pills */
+.pfe { white-space: pre-wrap; flex: 1 1 0; min-height: 160px; overflow-y: auto; overflow-wrap: anywhere; outline: 0; }
+.tok { display: inline-block; line-height: 1.3; padding: 1px 8px; margin: 0 1px; border-radius: 999px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: var(--fg); font-size: 11.5px; user-select: all; }
+
+/* Click into the name and type (Eryk, 15 Dec: no grey box, no pop-up) */
+.pnin { cursor: text; outline: 0; }
+/* Prep: the faint pencil that adds or removes Steam / Alter, and its Add / Remove menu */
+.addj { width: 22px; height: 22px; display: grid; place-items: center; border: 0; background: none; padding: 0; color: var(--dim); opacity: .35; }
+.addj:hover, .addj[aria-expanded="true"] { opacity: .8; }
+.omenu .oml { padding: 6px 10px 2px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.omenu .omd { height: 1px; margin: 4px 6px; background: rgba(255,255,255,.08); }
+
+/* Open ↗ (mockup): the listing links in the item header */
+.openlk { display: inline-flex; align-items: center; gap: 3px; margin-left: 10px; font-size: 11px; color: var(--fg); background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 6px; padding: 3px 8px; text-decoration: none; cursor: pointer; }
+.openlk:hover { border-color: rgba(255,255,255,.3); }
+.omi { white-space: nowrap; padding: 8px 10px; border-radius: 7px; color: var(--fg); font-size: 12px; text-decoration: none; }
+.omi:hover { background: rgba(255,255,255,.08); }
+.oarr { width: 12px; height: 12px; stroke-width: 2.25; }

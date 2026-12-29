@@ -3,10 +3,10 @@
 // Batches on the Orders filter, the batch panel, and the Ship pop-up (mockup: batches(), batchSlide(), modal 'ship').
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet } from "lucide-react";
+import { X, Calendar, Ship, Package, PackageX, Undo2, Wind, Scissors, Ruler, MoreHorizontal, CreditCard, Wallet, Pencil } from "lucide-react";
 import { differenceInCalendarDays, parseISO } from "date-fns";
-import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, CheckOutcome, Needs, gbp, sendInvoice,
-  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek, batchArchived } from "@/lib/stock";
+import { StockBatch, StockData, StockItem, StockPayment, batchTotals, batchSince, trackingUrl, shipBatch, arriveBatch, checkItems, costsWaiting, CheckOutcome, Needs, gbp, sendInvoice,
+  batchReturn, paymentSummary, confirmPayment, refundOrder, itemShare, pieceYen, sourceOf, applyCheckoutFees, claimOpen, markLost, turnedUp, saveLostRefund, fleekFull, refundFleek, batchArchived, addBatchItem, saveOrderNo } from "@/lib/stock";
 import { BatchTag, BatchChip, StatusChip, PiecePill, ModalHead, cx, dateLabel } from "./ui";
 import { DatePicker } from "@/components/ui/date-picker";
 import s from "./stock.module.css";
@@ -16,6 +16,12 @@ const ACTIVE: StockBatch["status"][] = ["pending", "collecting", "shipped", "arr
 /** The one thing to do next with a batch (mockup bAct): Ship, then Arrived, then Check. */
 export const batchAction = (b: StockBatch) => claimOpen(b) ? "Refund" :
   b.status === "collecting" || b.status === "pending" ? "Ship" : b.status === "shipped" ? "Arrived" : b.status === "arrived" ? "Check" : null;
+
+/** Check stays greyed out until every cost it needs is in; hover says what's missing. */
+const held = (b: StockBatch, data: StockData) => {
+  const why = batchAction(b) === "Check" ? costsWaiting(b, data) : null;
+  return { disabled: !!why, title: why ?? undefined };
+};
 
 export function BatchList({ data, onOpen, onAction }: {
   data: StockData;
@@ -34,7 +40,7 @@ export function BatchList({ data, onOpen, onAction }: {
         <span className={s.pr}>{t.est ? <span className={s.est}>~{gbp(t.total)}</span> : gbp(t.total)}</span>
         <span className={s.sub}>{differenceInCalendarDays(today, parseISO(batchSince(b)))}d</span>
         {batchAction(b)
-          ? <button className={s.btn} onClick={(e) => { e.stopPropagation(); onAction(b); }}>{batchAction(b)}</button>
+          ? <button className={s.btn} {...held(b, data)} onClick={(e) => { e.stopPropagation(); onAction(b); }}>{batchAction(b)}</button>
           : <span><ReturnPill batch={b} data={data} short /></span>}
       </div>
     );
@@ -103,12 +109,16 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
   // Fleek ⋯ → Order refunded (mockup v59–60): £ back to the card
   const [fRefund, setFRefund] = useState(false);
   const canRefund = !imported && !["lost", "refunded"].includes(batch.status);
+  // Free extras and the order no. (Eryk, 14 Dec; mockup v88–92)
+  const canFree = batch.status === "arrived" || batch.status === "checked";
+  const [freeOpen, setFreeOpen] = useState(false), [ordOpen, setOrdOpen] = useState(false);
+  const paidIts = its.filter((i) => !i.free && (i.status !== "refunded" || !imported)), freeN = its.length - its.filter((i) => !i.free).length;
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding && !ckOpen && !losing && !fRefund) { if (menu) setMenu(false); else onClose(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !confirming && !refunding && !ckOpen && !losing && !fRefund && !freeOpen && !ordOpen) { if (menu) setMenu(false); else onClose(); } };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, menu, confirming, refunding, ckOpen, losing, fRefund]);
+  }, [onClose, menu, confirming, refunding, ckOpen, losing, fRefund, freeOpen, ordOpen]);
 
   return createPortal(
     <div className={s.root}>
@@ -118,10 +128,11 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
           <div className={s.idrow}>
             <span className={s.mono}>{batch.proxy}</span><span style={{ flex: 1 }} />
             {/* rare actions live in the ⋯ menu, never as big buttons (Eryk, 23 Nov) */}
-            {(fleek || canLose || lost || canRefund) && (
+            {(fleek || canLose || lost || canRefund || canFree) && (
               <span className={s.owrap}>
                 <button className={cx(s.x, menu && s.xon)} onClick={() => setMenu((m) => !m)} aria-label="More" aria-haspopup="menu" aria-expanded={menu}><MoreHorizontal className="w-[18px] h-[18px]" /></button>
                 {menu && <span className={s.omenu} role="menu">
+                  {canFree && <button role="menuitem" onClick={() => { setMenu(false); setFreeOpen(true); }}>Add item</button>}
                   {canRefund && <button role="menuitem" onClick={() => { setMenu(false); setFRefund(true); }}>Order refunded</button>}
                   {fleek && <button role="menuitem" onClick={() => { setMenu(false); setCkOpen(true); }}>Checkout fees</button>}
                   {canLose && <button role="menuitem" onClick={() => { setMenu(false); setLosing(true); }}>Mark as lost</button>}
@@ -171,6 +182,12 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
               })}
             </div>
           )}
+          <div className={s.kvg}>
+            <span className={s.lbl}>Order</span>
+            <div className={s.kvr}><span>Order no.</span><span className={s.kvv}>
+              <button className={s.pen} onClick={() => setOrdOpen(true)} aria-label="Change order no." title="Change"><Pencil className="w-3 h-3" /></button>{batch.order_no || "—"}
+            </span></div>
+          </div>
           {lost ? (
             // A lost batch (mockup): its total cost, the refund (Claim open until typed), and the loss once it's closed.
             <div className={s.kvg}>
@@ -192,6 +209,8 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
             {batch.arrived_on && row("Customs", gbp(batch.customs ?? 0))}
             {batch.arrived_on && row("Other costs", gbp(batch.other_costs ?? 0))}
             {batch.refund_gbp != null && row("Refunded to card", gbp(batch.refund_gbp))}
+            {/* What each paid item comes out to; free extras don't share it (Eryk, 14 Dec) */}
+            {paidIts.length > 1 && row("Per item", E((t.total + (batch.customs ?? 0) + (batch.other_costs ?? 0)) / paidIts.length))}
           </div>}
           {shipped && (batch.carrier || batch.tracking) && (
             <div className={s.kvg}>
@@ -202,23 +221,27 @@ export function BatchPanel({ batch, data, onClose, onOpenItem, onAction, onChang
           )}
           {its.length > 0 && (
             <div className={s.kvg}>
-              <span className={s.lbl}>Items · {its.length}</span>
+              <span className={s.lbl}>Items · {its.length - freeN}{freeN ? ` + ${freeN} free` : ""}</span>
               {its.map((i) => (
                 <button key={i.id} className={s.bitem} onClick={() => onOpenItem(i.id)}>
-                  <span className={s.mono}>{i.code}</span><span className={s.bn}>{i.name}<PiecePill item={i} /></span><StatusChip status={i.status} />
+                  <span className={s.mono}>{i.code}</span><span className={s.bn}>{i.name}{i.free && <PiecePill item={i} />}</span><StatusChip status={i.status} />
                 </button>
               ))}
             </div>
           )}
         </div>
         {batchAction(batch) && (
-          <div className={s.foot}><button className={s.btn} onClick={() => onAction(batch)}>{batchAction(batch)}</button></div>
+          <div className={s.foot}><button className={s.btn} {...held(batch, data)} onClick={() => onAction(batch)}>{batchAction(batch)}</button></div>
         )}
       </aside>
       {confirming && <ConfirmPaymentDialog payment={confirming} data={data} onClose={() => setConfirming(null)} onSaved={(msg) => { setConfirming(null); onChanged(msg); }} />}
       {fRefund && <FleekRefundDialog batch={batch} data={data} onClose={() => setFRefund(false)} onSaved={(msg) => { setFRefund(false); onChanged(msg); }} />}
       {losing && <LostDialog batch={batch} data={data} onClose={() => setLosing(false)} onSaved={(msg) => { setLosing(false); onChanged(msg); }} />}
       {ckOpen && <CheckoutFeesDialog batch={batch} data={data} onClose={() => setCkOpen(false)} onSaved={(msg) => { setCkOpen(false); onChanged(msg); }} />}
+      {freeOpen && <AddItemDialog initial={its.find((i) => !i.free)?.name ?? its[0]?.name ?? ""} onClose={() => setFreeOpen(false)}
+        onSave={async (v, free) => { const code = await addBatchItem(batch, data, v, free); setFreeOpen(false); onChanged(`${code} added${free ? " · Free" : ""}`); }} />}
+      {ordOpen && <TextDialog title="Order no." label="Order no." initial={batch.order_no ?? ""} button="Save" onClose={() => setOrdOpen(false)}
+        onSave={async (v) => { await saveOrderNo(batch.id, v); setOrdOpen(false); onChanged("Order no. saved"); }} />}
       {refunding && <OrderRefundedDialog batch={batch} data={data} onClose={() => setRefunding(false)} onSaved={(msg) => { setRefunding(false); onChanged(msg); }} />}
     </div>,
     document.body,
@@ -347,6 +370,49 @@ export function LostRefundDialog({ batch, data, onClose, onSaved }: { batch: Sto
   );
 }
 
+/** Batch ⋯ → Add item (mockup v94): a name, and Paid / Free as ticks. Paid joins the bundle (no price to type). */
+function AddItemDialog({ initial, onClose, onSave }: { initial: string; onClose: () => void; onSave: (v: string, free: boolean) => Promise<void> }) {
+  const [v, setV] = useState(initial), [free, setFree] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+  const go = async () => { if (saving) return; setSaving(true); setError(null); try { await onSave(v, free); } catch (e: any) { setError(e?.message || "Couldn't add it."); setSaving(false); } };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label="Add item">
+        <ModalHead title="Add item" onClose={onClose} />
+        <label className={s.fi}><span>Name</span><input className={s.inp} autoFocus aria-label="Name" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} /></label>
+        <div className={s.cbrow} role="radiogroup" aria-label="Paid or free">
+          {([["Paid", false], ["Free", true]] as const).map(([t, f]) => (
+            <button key={t} type="button" role="radio" aria-checked={free === f} aria-pressed={free === f} className={s.tick} onClick={() => setFree(f)}>{t}<span className={s.box} /></button>
+          ))}
+        </div>
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={saving} onClick={go}>Add</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/** One text field and a button (the Details pencil pop-up's family): Order no., Add free item. */
+function TextDialog({ title, label, initial, button, onClose, onSave }: { title: string; label: string; initial: string; button: string; onClose: () => void; onSave: (v: string) => Promise<void> }) {
+  const [v, setV] = useState(initial), [saving, setSaving] = useState(false), [error, setError] = useState<string | null>(null);
+  useEscape(onClose);
+  const go = async () => { if (saving) return; setSaving(true); setError(null); try { await onSave(v); } catch (e: any) { setError(e?.message || "Couldn't save it."); setSaving(false); } };
+  return createPortal(
+    <div className={s.root}>
+      <div className={s.scrim} style={{ zIndex: 100 }} onClick={onClose} />
+      <div className={cx(s.modal, s.gapsm)} role="dialog" aria-modal="true" aria-label={title}>
+        <ModalHead title={title} onClose={onClose} />
+        <label className={s.fi}><span>{label}</span><input className={s.inp} autoFocus aria-label={label} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} /></label>
+        {error && <div className={s.err}>{error}</div>}
+        <button className={s.btnw} disabled={saving} onClick={go}>{button}</button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 /** Checkout fees (mockup v53): tick the Fleek bundles bought in one checkout, type the fees; split by price in whole pennies. */
 function CheckoutFeesDialog({ batch, data, onClose, onSaved }: { batch: StockBatch; data: StockData; onClose: () => void; onSaved: (msg: string) => void }) {
   const bundles = data.batches.filter((b) => b.status === "pending" && sourceOf(b, data)?.kind === "wholesale" && data.items.some((i) => i.batch_id === b.id));
@@ -463,6 +529,9 @@ export function ShipDialog({ batch, reopen = true, currency, onClose, onShipped 
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  // Every cost has to be typed (0 when there's none), so a blank never counts as £0.
+  const missing = [f.shipping_paid, f.shipping_non_gbp_fee, f.shipping_purchase_fee, ...(currency ? [f.shipping_yen] : [])].some((v) => money(v) == null);
+
   const save = async () => {
     if (saving || !f.shipped_on) return;
     setSaving(true);
@@ -503,7 +572,7 @@ export function ShipDialog({ batch, reopen = true, currency, onClose, onShipped 
         </div>
         <label className={s.fi}><span>Tracking</span><input className={s.inp} value={f.tracking} onChange={set("tracking")} aria-label="Tracking number" /></label>
         {error && <div className={s.err}>{error}</div>}
-        <button className={s.btnw} disabled={saving || !f.shipped_on} onClick={save}>Save</button>
+        <button className={s.btnw} disabled={saving || !f.shipped_on || missing} onClick={save}>Save</button>
       </div>
     </div>,
     document.body,
@@ -556,7 +625,7 @@ export function ArriveDialog({ batch, onClose, onArrived }: {
 type Draft = { out?: "ready" | "kept" | "damaged"; needs: Needs; by: "Eryk" | "Alex" | null; refund: string };
 const NEED_TICKS = [
   { key: "steam", label: "Steam", Icon: Wind },
-  { key: "repair", label: "Repair", Icon: Scissors },
+  { key: "repair", label: "Alter", Icon: Scissors },
   { key: "measure", label: "Measure", Icon: Ruler },
 ] as const;
 
@@ -603,7 +672,7 @@ export function CheckDialog({ batch, data, onClose, onSaved }: {
         const x = get(i.id);
         return [i.id, x.out === "ready" ? { out: "ready", needs: x.needs } : x.out === "kept" ? { out: "kept", by: x.by! } : { out: "damaged", refund: money(x.refund) }];
       }));
-      await checkItems(batch, data, outcomes);
+      await checkItems(batch, outcomes);
       // Kept items: email each one's invoice (a PDF) to whoever kept it.
       const kept = its.filter((i) => get(i.id).out === "kept");
       const failed: string[] = [];

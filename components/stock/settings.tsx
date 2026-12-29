@@ -6,7 +6,7 @@
 //   Selling: platforms, stage timings, price suggestions, floor markup
 //   Items: measurement lists per category
 //   Buying: sources (Imported = proxies, Wholesale = sellers; a source with batches can't be removed)
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X, ChevronLeft, ChevronDown, Plus, Sparkles, Tag, Ruler, Package } from "lucide-react";
 import {
@@ -151,15 +151,52 @@ function PromptPage({ p, onBack, onSaved }: { p: StockPlatform; onBack: () => vo
     <Page title={`${p.name} prompt`} onBack={onBack}>
       <div className={cx(s.fill, s.pgcol)}>
         <span className={s.lbl}>Writing style</span>
-        <textarea className={cx(s.inp, s.ledit)} rows={10} aria-label={`${p.name} writing style`} placeholder={`What the AI should write for ${p.name}`} value={style} onChange={(e) => setStyle(e.target.value)} />
+        <textarea className={cx(s.inp, s.ledit)} rows={6} aria-label={`${p.name} writing style`} placeholder={`What the AI should write for ${p.name}`} value={style} onChange={(e) => setStyle(e.target.value)} />
         <span className={s.lbl}>Format</span>
-        <textarea className={cx(s.inp, s.ledit)} rows={14} aria-label={`${p.name} format`} placeholder="How the listing is laid out" value={fmt} onChange={(e) => setFmt(e.target.value)} />
-        <span className={s.phint}>Filled in from the item: {PLACEHOLDERS.map((x) => `{${x}}`).join(" ")}</span>
+        <FormatBox label={`${p.name} format`} value={fmt} onChange={setFmt} />
       </div>
       {error && <div className={s.err}>{error}</div>}
       <button className={cx(s.btnw, s.pgend)} disabled={saving} onClick={save}>Save</button>
     </Page>
   );
+}
+
+// Format box (mockup v72): each {placeholder} shows as a pill with just its word; typing {word} turns into one.
+const PHRE = new RegExp(`\\{(${PLACEHOLDERS.join("|")})\\}`, "g");
+const escHtml = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const toHtml = (t: string) => escHtml(t).replace(PHRE, (_, k) => `<span class="${s.tok}" contenteditable="false" data-ph="${k}">${k}</span>`);
+function toText(el: Node): string {
+  let out = "";
+  el.childNodes.forEach((n) => {
+    if (n.nodeType === 3) out += n.textContent;
+    else if ((n as HTMLElement).dataset?.ph) out += `{${(n as HTMLElement).dataset.ph}}`;
+    else if (n.nodeName === "BR") out += "\n";
+    else out += (n.nodeName === "DIV" && out ? "\n" : "") + toText(n);
+  });
+  return out;
+}
+function FormatBox({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (ref.current) ref.current.innerHTML = toHtml(value); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const onInput = () => {
+    const el = ref.current!; let t = toText(el);
+    PHRE.lastIndex = 0;
+    if (PHRE.test(t)) {
+      // Turn the typed {word} into a pill and keep the cursor just after it.
+      const M = "\u2063", sel = getSelection();
+      if (sel && sel.rangeCount) sel.getRangeAt(0).insertNode(document.createTextNode(M));
+      el.innerHTML = toHtml(toText(el));
+      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let nd: Node | null;
+      while ((nd = w.nextNode())) {
+        const i = nd.textContent!.indexOf(M);
+        if (i >= 0) { nd.textContent = nd.textContent!.replace(M, ""); const r = document.createRange(); r.setStart(nd, i); r.collapse(true); sel?.removeAllRanges(); sel?.addRange(r); break; }
+      }
+      t = toText(el);
+    }
+    PHRE.lastIndex = 0;
+    onChange(t);
+  };
+  return <div ref={ref} className={cx(s.inp, s.ledit, s.pfe)} contentEditable suppressContentEditableWarning role="textbox" aria-multiline="true" aria-label={label} onInput={onInput} />;
 }
 
 function PlatformsPage({ data, onBack, onSaved }: { data: StockData; onBack: () => void; onSaved: Saved }) {

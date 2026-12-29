@@ -16,7 +16,7 @@ const SOURCES: { key: Source; label: string }[] = [
 ];
 const NEEDS = [
   { key: "steam", label: "Steam", Icon: Wind },
-  { key: "repair", label: "Repair", Icon: Scissors },
+  { key: "repair", label: "Alter", Icon: Scissors },
   { key: "measure", label: "Measure", Icon: Ruler },
 ] as const;
 

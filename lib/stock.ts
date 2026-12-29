@@ -2,6 +2,8 @@
 // Runs alongside the Google Sheet: nothing here reads or writes the sheet.
 import { supabase } from "@/lib/supabase";
 import { timings } from "@/lib/listing-ladder";
+import { compressImage } from "./compress-image";
+import { folderToSku, itemFolder } from "./photos";
 
 export type ItemStatus =
   | "paid" | "in_transit" | "to_check" | "prep" | "photos" | "generate"
@@ -61,8 +63,10 @@ export interface StockBatch {
   /** Fleek: a full refund back to the card (Eryk, 7 Dec). */
   refund_gbp: number | null;
   refund_on: string | null;
+  /** The order number (Eryk, 14 Dec): optional, several batches can share one. */
+  order_no: string | null;
 }
-const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs, shipping_yen, lost_refund_yen, lost_refund_gbp, lost_refund_on, refund_gbp, refund_on";
+const BATCH_COLS = "id, number, proxy, status, started_on, shipped_on, arrived_on, lost_on, shipping_paid, shipping_non_gbp_fee, shipping_purchase_fee, carrier, tracking, customs, other_costs, shipping_yen, lost_refund_yen, lost_refund_gbp, lost_refund_on, refund_gbp, refund_on, order_no";
 
 export interface StockCategory {
   id: string;
@@ -119,6 +123,11 @@ export interface StockItem {
   payment_id: string | null;
   site_yen: number | null;
   order_ref: string | null;
+  /** Came free in the batch (Eryk, 14 Dec): £0, code like FL3-E1, takes no share of the costs. was_code: its paid code, to go back to. */
+  free: boolean;
+  was_code: string | null;
+  /** Upload, per site (Eryk, 20 Dec): drafted or uploaded, and the link. Uploaded takes them all live. */
+  upload_sites: Record<string, UploadSite>;
   pieces: number;
   piece: number;
   /** Generate: the photo file names ticked "for the AI" (empty = the first three), and when the AI started writing. */
@@ -257,7 +266,7 @@ export interface PriceSuggestions { s2_interest: number; s2_none: number; s3_int
 export const DEFAULT_SUGGESTIONS: PriceSuggestions = { s2_interest: 0.25, s2_none: 1 / 3, s3_interest: 0.5, s3_none: 1 };
 
 /** Where an item is up right now (one row per platform; a reupload is a new row). */
-export interface StockUp { id: string; item_id: string; platform_id: string; up_on: string }
+export interface StockUp { id: string; item_id: string; platform_id: string; up_on: string; link: string | null }
 
 export interface StockData {
   up: StockUp[];
@@ -273,7 +282,7 @@ export interface StockData {
 
 export async function loadStock(): Promise<StockData> {
   const [items, batches, categories, log, settings, payments, sales, listings, platforms, up] = await Promise.all([
-    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, exit_reason, exit_note, payment_id, site_yen, order_ref, pieces, piece, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
+    supabase.from("stock_items").select("id, code, sku, source, batch_id, name, brand, category_id, bought_on, link, notes, date_added, floor_price, paid, non_gbp_fee, purchase_fee, item_cost, current_price, status, created_at, needs_steam, steam_done, needs_repair, repair_done, needs_measure, measure_done, size, condition, measurements, kept_by, location, invoice_paid, damaged_where, refund, exit_date, exit_reason, exit_note, payment_id, site_yen, order_ref, pieces, piece, free, was_code, upload_sites, ai_photos, generating_at, listed_price, est_sale, stage, stage_date, on_hold, paused_on, wh_ship_due, wh_ship").order("created_at", { ascending: false }),
     supabase.from("stock_batches").select(BATCH_COLS).order("number"),
     supabase.from("stock_categories").select("id, name, sku_code, measurements, active").order("name"),
     supabase.from("stock_log").select("item_id, created_at").eq("what", "status").not("item_id", "is", null).order("created_at", { ascending: false }),
@@ -282,7 +291,7 @@ export async function loadStock(): Promise<StockData> {
     supabase.from("stock_sales").select("id, item_id, sold_price, fees, shipping, platform_id, how_sold, bundle_id, sold_on, stock_bundles(code)").is("returned_on", null),
     supabase.from("stock_listings").select("item_id, title, description, failed, stock_platforms(name)"),
     supabase.from("stock_platforms").select("id, name, prompt, template").eq("active", true).order("created_at"),
-    supabase.from("stock_item_platforms").select("id, item_id, platform_id, up_on").is("down_on", null),
+    supabase.from("stock_item_platforms").select("id, item_id, platform_id, up_on, link").is("down_on", null),
   ]);
   const err = items.error || batches.error || categories.error || log.error || settings.error || payments.error || sales.error || listings.error || platforms.error || up.error;
   if (err) throw err;
@@ -453,7 +462,7 @@ const itemSource = (i: StockItem, data: StockData) => { const b = data.batches.f
  * This piece's share of its order, in the site's currency (site_yen holds the site price; yen for Neokyo).
  * Neokyo adds its ¥350 per order; a bundle is split evenly.
  */
-export const pieceYen = (i: StockItem, data: StockData) =>
+export const pieceYen = (i: StockItem, data: StockData) => i.free ? 0 :
   ((i.site_yen ?? 0) + ((itemSource(i, data)?.name ?? "Neokyo") === "Neokyo" ? NEOKYO_ORDER_FEE : 0)) / Math.max(1, i.pieces);
 
 /** An item's purchase and two bank fees: as saved, or (card payment not confirmed yet) estimated from its yen. */
@@ -506,12 +515,24 @@ export type PaidBy = { kind: "card" } | { kind: "wallet"; rate: number };
  * lines; from the wallet it's settled now, split evenly between the pieces.
  */
 export async function addShipping(it: StockItem, yen: number, by: PaidBy = { kind: "card" }) {
+  if (yen === 0) {
+    // Nothing was billed after all: no payment, just no longer due.
+    const none = supabase.from("stock_items").update({ wh_ship_due: false, wh_ship: 0 });
+    const { error: e0 } = await (it.order_ref ? none.eq("order_ref", it.order_ref) : none.eq("id", it.id));
+    if (e0) throw e0;
+    return;
+  }
   const wallet = by.kind === "wallet" ? round2(yen * by.rate) : null;
   const { error } = await supabase.from("stock_payments").insert({ batch_id: it.batch_id, kind: by.kind, paid_on: today(), yen, ship_order: it.order_ref ?? it.id, wallet_gbp: wallet });
   if (error) throw error;
-  const q = supabase.from("stock_items").update(wallet != null ? { wh_ship_due: false, wh_ship: round2(wallet / Math.max(1, it.pieces)) } : { wh_ship_due: false });
-  const { error: e2 } = await (it.order_ref ? q.eq("order_ref", it.order_ref) : q.eq("id", it.id));
+  const sel = supabase.from("stock_items").select("id, free").order("code");
+  const { data: its, error: e2 } = await (it.order_ref ? sel.eq("order_ref", it.order_ref) : sel.eq("id", it.id));
   if (e2) throw e2;
+  const each = wallet != null ? pennies(wallet, its!.map((i) => (i.free ? 0 : 1))) : null;
+  for (const [k, i] of its!.entries()) {
+    const { error: e3 } = await supabase.from("stock_items").update(each ? { wh_ship_due: false, wh_ship: each[k] } : { wh_ship_due: false }).eq("id", i.id);
+    if (e3) throw e3;
+  }
 }
 
 /** A new item code's prefix in a batch: the source's code and the batch number (NK9-). */
@@ -531,7 +552,8 @@ export async function addOrder(o: NewOrder, paymentId: string | null, src: Stock
   }
   // From the wallet: no bank lines. Each piece costs its share of the order's yen at the wallet's rate.
   const orderYen = o.site_yen + (src.name === "Neokyo" ? NEOKYO_ORDER_FEE : 0);
-  const walletPiece = by.kind === "wallet" ? round2(orderYen * by.rate / Math.max(1, o.pieces)) : null;
+  const walletGbp = by.kind === "wallet" ? round2(orderYen * by.rate) : null;
+  const walletEach = walletGbp != null ? pennies(walletGbp, Array(o.pieces).fill(1)) : null;
   const blank = (s?: string) => (s && s.trim() ? s.trim() : null);
   const order_ref = crypto.randomUUID(), codes: string[] = [];
   for (let k = 1; k <= o.pieces; k++) {
@@ -541,7 +563,7 @@ export async function addOrder(o: NewOrder, paymentId: string | null, src: Stock
       code, source: "imported", status: "paid", batch_id: batch.id, name: o.name.trim(), brand: blank(o.brand), category_id: o.category_id,
       bought_on: blank(o.bought_on), link: blank(o.link), payment_id: pay, site_yen: o.site_yen, order_ref, pieces: o.pieces, piece: k,
       wh_ship_due: o.whIncluded === false,
-      ...(walletPiece != null ? { paid: walletPiece, non_gbp_fee: 0, purchase_fee: 0 } : {}),
+      ...(walletEach ? { paid: walletEach[k - 1], non_gbp_fee: 0, purchase_fee: 0 } : {}),
     });
     if (error) throw error;
     codes.push(code as string);
@@ -549,7 +571,7 @@ export async function addOrder(o: NewOrder, paymentId: string | null, src: Stock
   if (by.kind === "wallet") {
     const { data: p, error } = await supabase.from("stock_payments").select("yen, wallet_gbp").eq("id", pay).single();
     if (error) throw error;
-    const { error: e2 } = await supabase.from("stock_payments").update({ yen: (p.yen ?? 0) + orderYen, wallet_gbp: round2((p.wallet_gbp ?? 0) + walletPiece! * o.pieces) }).eq("id", pay);
+    const { error: e2 } = await supabase.from("stock_payments").update({ yen: (p.yen ?? 0) + orderYen, wallet_gbp: round2((p.wallet_gbp ?? 0) + walletGbp!) }).eq("id", pay);
     if (e2) throw e2;
   }
   return { codes, paymentId: pay, batch };
@@ -604,25 +626,30 @@ export async function applyCheckoutFees(batchIds: string[], fee: number) {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Confirm a card payment with the bank's three lines: they're split between its orders by yen (a bundle evenly between its pieces). */
+/**
+ * Confirm a card payment with the bank's three lines. Each line is split in whole pennies that add up to it exactly: between its
+ * orders by yen (a bundle evenly between its pieces), or a warehouse shipping bill evenly between its order's pieces.
+ * The payment is marked confirmed last, so if anything fails it still says Confirm and can be saved again.
+ */
 export async function confirmPayment(p: StockPayment, data: StockData, lines: { paid: number; non_gbp_fee: number; purchase_fee: number }) {
-  const { error } = await supabase.from("stock_payments").update(lines).eq("id", p.id);
+  // Read fresh: the other person may have added an order to this payment since the page loaded.
+  const sel = supabase.from("stock_items").select("id, code, batch_id, order_ref, site_yen, pieces, free").order("code");
+  const { data: rows, error } = await (p.ship_order ? sel.or(`order_ref.eq.${p.ship_order},id.eq.${p.ship_order}`) : sel.eq("payment_id", p.id));
   if (error) throw error;
+  const its = (rows ?? []).filter((i) => !i.free) as unknown as StockItem[];
   if (p.ship_order) {
-    // A warehouse shipping bill: split evenly between the order's pieces.
-    const its = data.items.filter((i) => i.order_ref === p.ship_order || i.id === p.ship_order);
-    const each = round2((lines.paid + lines.non_gbp_fee + lines.purchase_fee) / Math.max(1, its.length));
-    for (const i of its) { const { error: e } = await supabase.from("stock_items").update({ wh_ship: each }).eq("id", i.id); if (e) throw e; }
-    return;
+    const each = pennies(lines.paid + lines.non_gbp_fee + lines.purchase_fee, its.map(() => 1));
+    for (const [k, i] of its.entries()) { const { error: e } = await supabase.from("stock_items").update({ wh_ship: each[k] }).eq("id", i.id); if (e) throw e; }
+  } else {
+    const yen = its.map((i) => pieceYen(i, data));
+    const paid = pennies(lines.paid, yen), fx = pennies(lines.non_gbp_fee, yen), buy = pennies(lines.purchase_fee, yen);
+    for (const [k, i] of its.entries()) {
+      const { error: e } = await supabase.from("stock_items").update({ paid: paid[k], non_gbp_fee: fx[k], purchase_fee: buy[k] }).eq("id", i.id);
+      if (e) throw e;
+    }
   }
-  const its = data.items.filter((i) => i.payment_id === p.id), yen = its.reduce((a, i) => a + pieceYen(i, data), 0);
-  for (const i of its) {
-    const w = yen ? pieceYen(i, data) / yen : 1 / its.length;
-    const { error: e } = await supabase.from("stock_items").update({
-      paid: round2(lines.paid * w), non_gbp_fee: round2(lines.non_gbp_fee * w), purchase_fee: round2(lines.purchase_fee * w),
-    }).eq("id", i.id);
-    if (e) throw e;
-  }
+  const { error: e2 } = await supabase.from("stock_payments").update(lines).eq("id", p.id);
+  if (e2) throw e2;
 }
 
 /** Order refunded: all its pieces leave stock as Refunded. Neokyo puts its yen back into the wallet. */
@@ -883,20 +910,33 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * Each item's final cost: what was paid + its two bank fees + its share of the batch's
- * shipping, shipping fees, customs and other costs, shared by what was paid (as the sheet does).
- * Items damaged at the warehouse never shipped, so they take no share.
+ * shipping, shipping fees, customs and other costs, shared by what was paid (as the sheet does), in whole pennies
+ * that add up to those costs exactly.
+ * Items damaged at the warehouse and refunded orders never shipped, so they take no share.
  */
 export function landedCosts(b: StockBatch, items: StockItem[], floorMarkup: number) {
-  const shipped = items.filter((i) => i.batch_id === b.id && i.damaged_where !== "warehouse");
-  const base = shipped.reduce((a, i) => a + (i.paid ?? 0), 0);
+  // Always in the same order, so checking a batch one item at a time gives the same split every time.
+  const shipped = items.filter((i) => i.batch_id === b.id && i.damaged_where !== "warehouse" && i.status !== "refunded")
+    .sort((x, y) => (x.id < y.id ? -1 : 1));
   const extras = (b.shipping_paid ?? 0) + (b.shipping_non_gbp_fee ?? 0) + (b.shipping_purchase_fee ?? 0) + (b.customs ?? 0) + (b.other_costs ?? 0);
+  const priced = shipped.some((i) => (i.paid ?? 0) > 0);
+  const share = pennies(extras, shipped.map((i) => (priced ? i.paid ?? 0 : i.free ? 0 : 1)));
   const out = new Map<string, { item_cost: number; floor_price: number }>();
-  for (const i of shipped) {
-    const own = (i.paid ?? 0) + (i.non_gbp_fee ?? 0) + (i.purchase_fee ?? 0) + (i.wh_ship ?? 0);
-    const cost = r2(own + (base > 0 ? extras * (i.paid ?? 0) / base : 0));
+  for (const [k, i] of shipped.entries()) {
+    const cost = r2((i.paid ?? 0) + (i.non_gbp_fee ?? 0) + (i.purchase_fee ?? 0) + (i.wh_ship ?? 0) + share[k]);
     out.set(i.id, { item_cost: cost, floor_price: r2(cost * (1 + floorMarkup)) });
   }
   return out;
+}
+
+/**
+ * What a batch still waits for before its arrival check, which sets the final costs: a card payment to confirm, or a
+ * warehouse shipping bill to type. null once everything is in.
+ */
+export function costsWaiting(b: StockBatch, data: StockData): string | null {
+  if (data.payments.some((p) => p.batch_id === b.id && p.kind === "card" && p.paid == null)) return "Confirm its payments first";
+  if (data.items.some((i) => i.batch_id === b.id && i.wh_ship_due && i.status !== "refunded")) return "Add its warehouse shipping first";
+  return null;
 }
 
 export type Needs = { steam: boolean; repair: boolean; measure: boolean };
@@ -913,8 +953,13 @@ export const afterReady = (n: Needs): ItemStatus => (n.steam || n.repair || n.me
  * then Ready → Prep (or Photos), Kept → out of stock with who kept it, Damaged → out of stock with any refund.
  * The batch turns Checked once none of its items are left to check.
  */
-export async function checkItems(b: StockBatch, data: StockData, outcomes: Map<string, CheckOutcome>) {
-  const costs = landedCosts(b, data.items, data.settings.floorMarkup);
+export async function checkItems(b: StockBatch, outcomes: Map<string, CheckOutcome>) {
+  // Costs are final from here, so work them out from what's saved now, not from what this page loaded earlier.
+  const data = await loadStock(), now = data.batches.find((x) => x.id === b.id);
+  if (!now) throw new Error("Couldn't find the batch.");
+  const waiting = costsWaiting(now, data);
+  if (waiting) throw new Error(waiting);
+  const costs = landedCosts(now, data.items, data.settings.floorMarkup);
   const day = new Date().toLocaleDateString("en-CA");
   for (const [id, o] of outcomes) {
     const c = costs.get(id);
@@ -952,9 +997,101 @@ export async function setJobDone(it: StockItem, job: Job, done: boolean): Promis
   return finished && it.status === "prep";
 }
 
+/**
+ * Prep: add or remove Steam or Alter on an item (Eryk, 14 Dec). Measure always stays. Removing the last job
+ * still to do finishes Prep (→ Photos). Returns true if it moved on.
+ */
+export async function setNeed(it: StockItem, job: "steam" | "repair", on: boolean): Promise<boolean> {
+  const need = { steam: it.needs_steam, repair: it.needs_repair, measure: it.needs_measure, [job]: on };
+  const done = { steam: it.steam_done, repair: it.repair_done, measure: it.measure_done, [job]: on ? false : it[`${job}_done`] };
+  const finished = !on && it.status === "prep" && (["steam", "repair", "measure"] as const).every((j) => !need[j] || done[j]);
+  const { error } = await supabase.from("stock_items").update({ [`needs_${job}`]: on, ...(on ? { [`${job}_done`]: false } : {}), ...(finished ? { status: "photos" } : {}) }).eq("id", it.id);
+  if (error) throw error;
+  return finished;
+}
+
+// ---------- free extras and order numbers (Eryk, 14 Dec; mockup v88–92) ----------
+
+const COST_COLS = ["paid", "non_gbp_fee", "purchase_fee", "wh_ship"] as const;
+
+/** Re-split an order's costs over its paid pieces (free ones get £0), renumber the pieces, and refresh landed costs. */
+async function resplitOrder(order: StockItem[], data: StockData) {
+  const paid = order.filter((i) => !i.free).sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  const tot = Object.fromEntries(COST_COLS.map((c) => [c, order.reduce((a, i) => a + (i[c] ?? 0), 0)])) as Record<(typeof COST_COLS)[number], number>;
+  const siteYen = order.find((i) => i.site_yen != null)?.site_yen ?? null;
+  const shares = Object.fromEntries(COST_COLS.map((c) => [c, pennies(tot[c], paid.map(() => 1))])) as Record<(typeof COST_COLS)[number], number[]>;
+  const rows = new Map<string, Record<string, unknown>>();
+  for (const i of order.filter((x) => x.free)) rows.set(i.id, { paid: 0, non_gbp_fee: 0, purchase_fee: 0, wh_ship: i.wh_ship == null ? null : 0, pieces: 1, piece: 1, site_yen: siteYen == null ? null : 0 });
+  paid.forEach((i, k) => rows.set(i.id, { ...Object.fromEntries(COST_COLS.map((c) => [c, c === "wh_ship" && tot.wh_ship === 0 && i.wh_ship == null ? null : shares[c][k]])), pieces: paid.length, piece: k + 1, site_yen: siteYen }));
+  for (const [id, row] of rows) { const { error } = await supabase.from("stock_items").update(row).eq("id", id); if (error) throw error; }
+  // Already through the arrival check: their final cost and floor price follow the new split.
+  const b = data.batches.find((x) => x.id === order[0].batch_id);
+  if (b) {
+    const after = data.items.map((i) => (rows.has(i.id) ? { ...i, ...(rows.get(i.id) as Partial<StockItem>) } : i));
+    const costs = landedCosts(b, after, data.settings.floorMarkup);
+    for (const i of after.filter((x) => x.batch_id === b.id && x.item_cost != null)) {
+      const c = i.free ? { item_cost: 0, floor_price: 0 } : costs.get(i.id);
+      if (c) { const { error } = await supabase.from("stock_items").update(c).eq("id", i.id); if (error) throw error; }
+    }
+  }
+}
+
+/** The next free code in a batch: FL3-E1, FL3-E2... */
+const freeCode = (b: StockBatch, data: StockData, prefix: string) => {
+  const n = data.items.filter((i) => i.batch_id === b.id).map((i) => /-E(\d+)$/.exec(i.code)?.[1]).filter(Boolean).map(Number);
+  return `${prefix}E${(n.length ? Math.max(...n) : 0) + 1}`;
+};
+
+/** ⋯ → Mark as free / Mark as paid: one click either way. The order's total never changes; it's re-split over its paid pieces. */
+export async function setFree(it: StockItem, data: StockData, free: boolean): Promise<string> {
+  const b = data.batches.find((x) => x.id === it.batch_id);
+  if (!b) throw new Error("This item isn't in a batch.");
+  const prefix = it.code.replace(/E?\d+$/, "");
+  let code = it.code;
+  if (free) code = freeCode(b, data, prefix);
+  else if (it.was_code && !data.items.some((i) => i.code === it.was_code)) code = it.was_code;
+  else { const { data: c, error } = await supabase.rpc("stock_next_code", { prefix }); if (error || !c) throw new Error(error?.message || "Couldn't get a code."); code = String(c); }
+  const { error } = await supabase.from("stock_items").update({ free, code, was_code: free ? it.code : null }).eq("id", it.id);
+  if (error) throw error;
+  const me = { ...it, free, code };
+  const order = it.order_ref ? data.items.filter((i) => i.order_ref === it.order_ref).map((i) => (i.id === it.id ? me : i)) : [me];
+  await resplitOrder(order, data);
+  return code;
+}
+
+/** Batch ⋯ → Add free item: a new £0 item in the batch, found at the check. */
+export async function addBatchItem(b: StockBatch, data: StockData, name: string, free: boolean): Promise<string> {
+  const its = data.items.filter((i) => i.batch_id === b.id), first = its.find((i) => !i.free) ?? its[0];
+  if (!first) throw new Error("The batch has no items to copy from.");
+  const prefix = first.code.replace(/E?\d+$/, ""), checked = b.status === "checked";
+  let code: string;
+  if (free) code = freeCode(b, data, prefix);
+  else { const { data: c, error } = await supabase.rpc("stock_next_code", { prefix }); if (error || !c) throw new Error(error?.message || "Couldn't get a code."); code = String(c); }
+  // Paid (Eryk, 14 Dec): it joins the bundle, so no price to type; the order's total is re-split over one more piece below.
+  const row = {
+    code, source: first.source, batch_id: b.id, name: name.trim() || first.name, category_id: first.category_id, bought_on: first.bought_on,
+    free, paid: 0, non_gbp_fee: 0, purchase_fee: 0, pieces: 1, piece: 1,
+    order_ref: free || !first.order_ref ? crypto.randomUUID() : first.order_ref, payment_id: free ? null : first.payment_id, site_yen: free ? null : first.site_yen,
+    ...(checked ? { status: "prep", needs_measure: true, item_cost: 0, floor_price: 0, date_added: today() } : { status: "to_check" }),
+  };
+  const { data: made, error } = await supabase.from("stock_items").insert(row).select("id").single();
+  if (error) throw error;
+  if (!free && first.order_ref) {
+    const me = { ...first, ...row, id: made.id, wh_ship: first.wh_ship == null ? null : 0 } as StockItem;
+    await resplitOrder([...data.items.filter((i) => i.order_ref === first.order_ref), me], { ...data, items: [...data.items, me] });
+  }
+  return code;
+}
+
+/** A batch's order number (empty clears it). */
+export async function saveOrderNo(batchId: string, v: string) {
+  const { error } = await supabase.from("stock_batches").update({ order_no: v.trim() || null }).eq("id", batchId);
+  if (error) throw error;
+}
+
 /** Save measuring-form fields (size, condition, measurements, category, notes). */
 /** Save item fields: the measuring form, and the Details pencils (name, brand, bought on, paid and its fees...). */
-export async function updateItem(id: string, patch: Partial<Pick<StockItem, "size" | "condition" | "measurements" | "category_id" | "notes" | "name" | "brand" | "bought_on" | "paid" | "non_gbp_fee" | "purchase_fee" | "location" | "item_cost">>) {
+export async function updateItem(id: string, patch: Partial<Pick<StockItem, "size" | "condition" | "measurements" | "category_id" | "notes" | "name" | "brand" | "bought_on" | "paid" | "non_gbp_fee" | "purchase_fee" | "location" | "item_cost" | "listed_price" | "est_sale">>) {
   const { error } = await supabase.from("stock_items").update(patch).eq("id", id);
   if (error) throw error;
 }
@@ -981,6 +1118,12 @@ export async function photosDone(itemIds: string[]) {
   if (error) throw error;
 }
 
+/** Every photo was taken back out of the item in the photo inbox: it goes back to Photos. */
+export async function photosUndone(itemId: string) {
+  const { error } = await supabase.from("stock_items").update({ status: "photos" }).eq("id", itemId).eq("status", "generate");
+  if (error) throw error;
+}
+
 // ---------- generate (Eryk, 30 Nov; mockup v24–29) ----------
 
 /** Where an item is in Generate: Ready, Generating… or Failed (the platforms the AI didn't manage). */
@@ -992,8 +1135,11 @@ export function genState(it: StockItem, data: StockData): { state: "ready" | "ge
 }
 
 /** The photos that go to the AI: the ticked ones, else the first three (by name). */
-export const aiPhotoNames = (it: StockItem, all: string[]) =>
-  it.ai_photos?.length ? all.filter((n) => it.ai_photos!.includes(n)) : all.slice(0, 3);
+export const aiPhotoNames = (it: StockItem, all: string[]) => {
+  // Ticked names that no longer match a photo (renamed or moved) count as nothing ticked.
+  const on = it.ai_photos?.length ? all.filter((n) => it.ai_photos!.includes(n)) : [];
+  return on.length ? on : all.slice(0, 3);
+};
 
 /** Tick or untick a photo for the AI. */
 export async function setAiPhotos(itemId: string, names: string[]) {
@@ -1005,8 +1151,8 @@ export async function setAiPhotos(itemId: string, names: string[]) {
  * Generate one item: reads its AI photos from OS Photos/<code> and sends them to the server, which writes each
  * platform's listing (and the SKU). `only` = Regenerate just these platforms. Returns the failed platforms.
  */
-export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle, only?: string[]): Promise<{ failed: string[]; done: boolean }> {
-  const folder = await dir.getDirectoryHandle(it.code).catch(() => null);
+export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle, only?: string[]): Promise<{ failed: string[]; done: boolean; errors: Record<string, string> }> {
+  const folder = await itemFolder(dir, it);
   if (!folder) throw new Error(`No photos for ${it.code}: sort them in the photo inbox first.`);
   const files: File[] = [];
   for await (const [name, h] of (folder as any).entries()) if (h.kind === "file" && /\.(jpe?g|png|webp)$/i.test(name)) files.push(await (h as FileSystemFileHandle).getFile());
@@ -1014,13 +1160,24 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
   const pick = new Set(aiPhotoNames(it, files.map((f) => f.name)));
   const form = new FormData();
   form.append("itemId", it.id);
-  files.filter((f) => pick.has(f.name)).forEach((f) => form.append("photos", f, f.name));
+  // The AI gets smaller copies (1280 px, 70%), so a few photos stay under the 4.5 MB limit; the originals are untouched.
+  const small = await Promise.all(files.filter((f) => pick.has(f.name)).map((f) => compressImage(f)));
+  small.forEach((f) => form.append("photos", f, f.name));
   (only ?? []).forEach((p) => form.append("only", p));
   const { data } = await supabase.auth.getSession();
   const res = await fetch("/api/stock/generate", { method: "POST", headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` }, body: form });
   const out = await res.json().catch(() => null);
-  if (!res.ok || !out?.ok) throw new Error(out?.error || `Generate failed (${res.status})`);
-  return { failed: out.failed ?? [], done: !!out.done };
+  if (!res.ok || !out?.ok) {
+    // Say why in plain words (Eryk, 13 Dec).
+    if (out?.error) throw new Error(`${it.code}: ${out.error}`);
+    throw new Error(`${it.code}: ${res.status === 413 ? "the photos ticked for the AI are too big to send together (over 4.5 MB). Tick fewer, or smaller ones."
+      : res.status === 504 ? "the AI took too long (over 5 minutes). Try again, or tick fewer photos."
+      : res.status === 401 || res.status === 403 ? "you're signed out. Sign in again, then generate."
+      : `the server failed (status ${res.status}).`}`);
+  }
+  // The item now has its SKU: its folder in OS Photos is renamed to match (Eryk, 15 Dec).
+  if (out.sku) await folderToSku(dir, it.code, out.sku).catch((e) => console.warn(`Couldn't rename ${it.code}'s folder to ${out.sku}`, e));
+  return { failed: out.failed ?? [], done: !!out.done, errors: (out.errors ?? {}) as Record<string, string> };
 }
 
 // ---------- upload (mockup: Upload → Uploaded) ----------
@@ -1029,12 +1186,31 @@ export async function generateItem(it: StockItem, dir: FileSystemDirectoryHandle
  * Uploaded: it went up on these platforms at this price. It goes Live and its clock starts (new, no stage yet;
  * Stage 1 is due after the stage timings). The listed price never changes; the current price is what drops later.
  */
-export async function markUploaded(it: StockItem, platformIds: string[], listed: number, estSale: number | null) {
+export type UploadSite = { st: "draft" | "up"; link?: string | null };
+export const hasDraft = (it: StockItem) => it.status === "upload" && Object.values(it.upload_sites ?? {}).some((x) => x.st === "draft");
+
+/** The sites as saved right now. The page's copy can be a moment behind, and saving over that lost the other site's draft. */
+export async function uploadSitesNow(itemId: string): Promise<Record<string, UploadSite>> {
+  const { data, error } = await supabase.from("stock_items").select("status, upload_sites").eq("id", itemId).single();
+  if (error) throw error;
+  if (data.status !== "upload") throw new Error("It’s no longer in Upload. Refresh the page.");
+  return { ...(data.upload_sites ?? {}) };
+}
+
+/** Upload: save one site's state from its pill pop-up (null clears it). */
+export async function saveUploadSite(it: StockItem, platformId: string, site: UploadSite | null) {
+  const next = await uploadSitesNow(it.id);
+  if (site) next[platformId] = site; else delete next[platformId];
+  const { error } = await supabase.from("stock_items").update({ upload_sites: next }).eq("id", it.id);
+  if (error) throw error;
+}
+
+export async function markUploaded(it: StockItem, platformIds: string[], listed: number, estSale: number | null, links: Record<string, string> = {}) {
   const day = today();
-  const { error: pErr } = await supabase.from("stock_item_platforms").insert(platformIds.map((platform_id) => ({ item_id: it.id, platform_id, up_on: day })));
+  const { error: pErr } = await supabase.from("stock_item_platforms").insert(platformIds.map((platform_id) => ({ item_id: it.id, platform_id, up_on: day, link: links[platform_id]?.trim() || null })));
   if (pErr) throw pErr;
   const { error } = await supabase.from("stock_items").update({
-    status: "live", listed_price: listed, current_price: listed, est_sale: estSale, stage: null, stage_date: day,
+    status: "live", listed_price: listed, current_price: listed, est_sale: estSale, stage: null, stage_date: day, upload_sites: {},
   }).eq("id", it.id).eq("status", "upload");
   if (error) throw error;
 }
@@ -1102,9 +1278,44 @@ export async function takeDown(it: StockItem, platformId: string, data: StockDat
   }
 }
 
-/** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped. */
-export async function reupload(it: StockItem, platformId: string) {
-  const { error } = await supabase.from("stock_item_platforms").insert({ item_id: it.id, platform_id: platformId, up_on: todayIso() });
+// ---------- listing links (Eryk, 15 Dec: there was no way to add them; mockup: Upload step + platform pop-up) ----------
+
+/** A pasted listing link, or a blank (null). Anything that isn't a web link is refused. */
+export function cleanLink(v: string): string | null {
+  const t = v.trim();
+  if (!t) return null;
+  if (!/^https?:\/\/\S+$/i.test(t)) throw new Error("That isn’t a link.");
+  return t;
+}
+
+/** Saves (or clears) the link of one live listing row. */
+export async function setListingLink(rowId: string, link: string | null) {
+  const { error } = await supabase.from("stock_item_platforms").update({ link }).eq("id", rowId);
+  if (error) throw error;
+}
+
+/** Has it ever been up on this site? No = the pill's pop-up offers Uploaded (with price and link), not Reuploaded. */
+export async function everOn(itemId: string, platformId: string) {
+  const { count, error } = await supabase.from("stock_item_platforms").select("id", { count: "exact", head: true }).eq("item_id", itemId).eq("platform_id", platformId);
+  if (error) throw error;
+  return (count ?? 0) > 0;
+}
+
+/** Up on a new site (Eryk, 22 Dec; mockup v109): at the item's current price unless changed, with its link. One price per item. */
+export async function uploadToSite(it: StockItem, platformId: string, price: number, link: string | null) {
+  await reupload(it, platformId, link);
+  if (price !== it.current_price) {
+    const { error } = await supabase.from("stock_items").update({ current_price: price }).eq("id", it.id);
+    if (error) throw error;
+  }
+}
+
+/** Back up on a platform. If it was down everywhere it's Live again, and the clock carries on where it stopped.
+ *  The listing keeps the link it had last time on that platform. */
+export async function reupload(it: StockItem, platformId: string, link?: string | null) {
+  const { data: last } = await supabase.from("stock_item_platforms").select("link").eq("item_id", it.id).eq("platform_id", platformId)
+    .not("link", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  const { error } = await supabase.from("stock_item_platforms").insert({ item_id: it.id, platform_id: platformId, up_on: todayIso(), link: link !== undefined ? link : last?.link ?? null });
   if (error) throw error;
   if (it.status === "taken_down") {
     const pausedDays = it.paused_on ? dayNo(todayIso()) - dayNo(it.paused_on) : 0;
@@ -1155,11 +1366,12 @@ export async function recordBundle(its: StockItem[], b: { total: number; platfor
   const { data: row, error } = await supabase.from("stock_bundles").insert({ code, total: b.total, platform_id: b.platformId, fees: b.fees, shipping: b.shipping, offer: b.offer.toLowerCase() }).select("id").single();
   if (error) throw error;
   const sum = its.reduce((a, i) => a + (i.current_price ?? 0), 0);
-  for (const i of its) {
-    const w = sum ? (i.current_price ?? 0) / sum : 1 / its.length;
+  const ws = its.map((i) => (sum ? i.current_price ?? 0 : 1));
+  const sold = pennies(b.total, ws), fees = b.fees == null ? null : pennies(b.fees, ws), ship = b.shipping == null ? null : pennies(b.shipping, ws);
+  for (const [k, i] of its.entries()) {
     const { error: e2 } = await supabase.from("stock_sales").insert({
-      item_id: i.id, sold_price: round2(b.total * w), platform_id: b.platformId, fees: b.fees == null ? null : round2(b.fees * w),
-      shipping: b.shipping == null ? null : round2(b.shipping * w), how_sold: b.offer, stage_at_sale: i.stage, bundle_id: row.id,
+      item_id: i.id, sold_price: sold[k], platform_id: b.platformId, fees: fees ? fees[k] : null,
+      shipping: ship ? ship[k] : null, how_sold: b.offer, stage_at_sale: i.stage, bundle_id: row.id,
     });
     if (e2) throw e2;
     await markSold(i);
@@ -1170,6 +1382,12 @@ export async function recordBundle(its: StockItem[], b: { total: number; platfor
 
 /** A platform it's still up on after the sale: ticked off once taken down there. */
 export async function soldTakenDown(it: StockItem, platformId: string, data: StockData) { await closeUp(it.id, null, [platformId], data); }
+
+/** A sale's fees or shipping, added or corrected after the sale (Eryk, 27 Dec; mockup v110). */
+export async function saveSaleCost(saleId: string, field: "fees" | "shipping", value: number | null) {
+  const { error } = await supabase.from("stock_sales").update({ [field]: value }).eq("id", saleId);
+  if (error) throw error;
+}
 
 /** Returned: the sale is undone (kept, marked returned) and the item goes back to Upload to be relisted. */
 export async function returnSale(it: StockItem, data: StockData) {

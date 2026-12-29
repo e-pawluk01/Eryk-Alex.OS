@@ -6,7 +6,7 @@ import { Plus, Search, Check, Wind, Scissors, Ruler, Folder, Wallet, Wrench, X, 
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { supabase } from "@/lib/supabase";
 import {
-  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare, REMOVED, whyOf, lossOf, exitLabel, thisMonth,
+  loadStock, StockData, StockItem, StockBatch, sourceOf, genState, generateItem, liveInfo, stageReached, STAGE_NAME, GROUPS, GroupKey, STATUS_LABEL, inStock, gbp, itemShare, REMOVED, whyOf, lossOf, hasDraft, exitLabel, thisMonth,
 } from "@/lib/stock";
 import { WalletDialog } from "./wallet";
 import { HowPill } from "./sold";
@@ -24,10 +24,9 @@ import s from "./stock.module.css";
 /** The list's info column (mockup infoFor): the batch for orders, the jobs for Prep, "Measured · category" for Photos. */
 function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, category: string | undefined) {
   if (it.status === "sold") { const x = data.sales.find((y) => y.item_id === it.id); return x ? <HowPill how={x.how_sold} bundle={x.bundle_code} short /> : null; }
-  if (["paid", "in_transit", "to_check"].includes(it.status)) return batch ? <BatchTag batch={batch} data={data} /> : null;
   if (it.status === "prep") {
     // Only the jobs it needs (ticked at the check).
-    const jobs = ([["Steam", Wind, it.steam_done, it.needs_steam], ["Repair", Scissors, it.repair_done, it.needs_repair], ["Measure", Ruler, it.measure_done, it.needs_measure]] as const).filter((j) => j[3]);
+    const jobs = ([["Steam", Wind, it.steam_done, it.needs_steam], ["Alter", Scissors, it.repair_done, it.needs_repair], ["Measure", Ruler, it.measure_done, it.needs_measure]] as const).filter((j) => j[3]);
     return (
       <span className={s.jobi}>
         {jobs.map(([k, Icon, done]) => (
@@ -42,12 +41,13 @@ function infoFor(it: StockItem, batch: StockBatch | undefined, data: StockData, 
     const g = genState(it, data);
     return g.state === "generating" ? <span className={s.chip} style={{ "--c": "#8a8f98" } as React.CSSProperties}>Generating…</span>
       : g.state === "failed" ? <span className={cx(s.chip, s.bad)} title={`${g.failed.join(", ")} didn't generate`}>Failed</span>
-      : <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
+      : <span className={s.chip} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   }
   // Live / Taken down: the stage bar (grey while on hold or down everywhere).
   if (it.status === "live" || it.status === "taken_down") return <StageBar item={it} />;
   // Upload (Eryk, 30 Nov): waiting to be uploaded is Ready, the same pill as Generate.
-  if (it.status === "upload") return <span className={cx(s.chip, s.solid)} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
+  // Draft once any site has a draft (Eryk, 20 Dec)
+  if (it.status === "upload") return hasDraft(it) ? <span className={s.chip} style={{ "--c": "#8a8f98" } as React.CSSProperties}>Draft</span> : <span className={s.chip} style={{ "--c": "#5fb7e8" } as React.CSSProperties}>Ready</span>;
   return null;
 }
 
@@ -103,7 +103,9 @@ export function StockView() {
   // Photos: the OS Photos folder (chosen once; Arc may ask to allow it again), and the open inbox.
   const [folderAsk, setFolderAsk] = useState<FolderState | null>(null);
   const [inboxDir, setInboxDir] = useState<FileSystemDirectoryHandle | null>(null);
-  const openInbox = async () => {
+  const [inboxPre, setInboxPre] = useState<string | undefined>(); // opened from an item: that item is picked already
+  const openInbox = async (itemId?: string) => {
+    setInboxPre(itemId);
     const f = await photoFolder();
     if (f.state === "ok") setInboxDir(f.dir); else setFolderAsk(f);
   };
@@ -125,18 +127,18 @@ export function StockView() {
     setToast(`Generating ${its.length} item${its.length === 1 ? "" : "s"}…`);
     const now = new Date().toISOString(), ids = new Set(its.map((i) => i.id));
     setData((d) => d && { ...d, items: d.items.map((i) => (ids.has(i.id) ? { ...i, generating_at: now } : i)) });
-    const ok: string[] = [], bad: string[] = [];
+    const ok: string[] = [], bad: string[] = [], why: string[] = [];
     for (const it of its) {
       try {
         const r = await generateItem(it, f.dir, regen ? genState(it, data).failed : undefined);
         ok.push(it.id); // show what did get written, even if a platform failed
-        if (r.failed.length) bad.push(it.id);
-      } catch (e: any) { bad.push(it.id); setToast(e?.message || "Generate failed"); }
+        if (r.failed.length) { bad.push(it.id); why.push(...r.failed.map((p) => `${it.code} ${p}: ${r.errors[p] ?? "failed"}`)); }
+      } catch (e: any) { bad.push(it.id); why.push(e?.message || `${it.code}: generate failed`); }
       await refresh();
     }
     setGenBusy(false);
-    if (bad.length && !ok.length) return;
-    setToast(bad.length ? `${bad.length} didn't fully generate` : `Generated ${ok.length}`);
+    // The reason, not just a count (Eryk, 13 Dec). Several: the first, and how many more.
+    setToast(why.length ? `Didn't generate. ${why[0]}${why.length > 1 ? ` (+${why.length - 1} more)` : ""}` : `Generated ${ok.length}`);
     if (ok.length) setListing(ok);
   };
 
@@ -149,8 +151,11 @@ export function StockView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Loads can overlap; an older one finishing late must not put old data back.
+  const loadNo = useRef(0), shownNo = useRef(0);
   const refresh = useCallback(async () => {
-    try { setData(await loadStock()); setLoadError(null); }
+    const no = ++loadNo.current;
+    try { const d = await loadStock(); if (no < shownNo.current) return; shownNo.current = no; setData(d); setLoadError(null); }
     catch (e: any) { setLoadError(e?.message || "Couldn't load stock."); }
   }, []);
 
@@ -169,7 +174,8 @@ export function StockView() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2400);
+    // Long messages (a generate error) stay up long enough to read.
+    const t = setTimeout(() => setToast(null), Math.max(2400, toast.length * 60));
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -186,8 +192,9 @@ export function StockView() {
   // Removed resets on the 1st too (Eryk, 8 Dec): this month's exits
   const recentExit = (it: StockItem) => !it.exit_date || thisMonth(it.exit_date);
   const binView = bin && !q.trim();
+  const ticks = filter === "Generate" && !q && !binView, noInfo = filter === "Orders" && !q.trim() && !binView;
   const list = q.trim()
-    ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
+    ? items.filter((it) => `${it.name} ${it.code} ${it.sku ?? ""} ${data?.batches.find((b) => b.id === it.batch_id)?.order_no ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()))
     : binView ? items.filter((it) => REMOVED.includes(it.status) && recentExit(it)).sort((a, b) => (b.exit_date ?? "").localeCompare(a.exit_date ?? ""))
     : items.filter((it) => inGroup(it, group) && (group.key !== "Sold" || recentSale(it)))
       .sort((a, b) => group.key === "Sold" ? (soldOn(b) ?? "").localeCompare(soldOn(a) ?? "") : 0);
@@ -217,7 +224,7 @@ export function StockView() {
       {filter === "Photos" && !q && !bin && data && (
         <div className={s.ctx}>
           <p>{items.filter((it) => it.status === "photos").length} items waiting</p>
-          <button className={s.ib} onClick={openInbox} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
+          <button className={s.ib} onClick={() => openInbox()} aria-label="Open photo inbox" title="Photo inbox"><Folder className="w-4 h-4" /></button>
         </div>
       )}
 
@@ -225,12 +232,14 @@ export function StockView() {
         <BatchList data={data} onOpen={(b) => setOpenBatch(b.id)} onAction={batchStep} />
       )}
 
-      <div className={s.list}>
+      {/* Table layout (Eryk, 13 Dec sketch): every column but Item the same width, all centred. The tick column only on Generate;
+          Orders has no Stage column, its batch and piece sit in Batch. */}
+      <div className={cx(s.list, s.tbl, !ticks && s.nock, noInfo && s.noinfo)}>
         <div className={s.rowh}>
-          <span /><span className={s.lbl}>ID / SKU</span><span className={s.lbl}>Item</span><span className={s.lbl}>Status</span>
-          <span className={s.lbl}>{binView ? "Why" : filter === "Orders" && !q ? "Batch" : "Stage"}</span>
-          <span className={cx(s.lbl, s.c)}>Since</span><span className={cx(s.lbl, s.c)}>{binView ? "Loss" : filter === "Sold" && !q ? "Sold" : "Price"}</span>
-          <span className={s.lbl} style={{ textAlign: "right" }}>Platforms</span>
+          {ticks && <span />}<span className={s.lbl}>ID / SKU</span><span className={cx(s.lbl, s.l)}>Item</span><span className={s.lbl}>Batch</span><span className={s.lbl}>Status</span>
+          {!noInfo && <span className={s.lbl}>{binView ? "Why" : "Stage"}</span>}
+          <span className={s.lbl}>Since</span><span className={s.lbl}>{binView ? "Loss" : filter === "Sold" && !q ? "Sold" : "Price"}</span>
+          <span className={s.lbl}>Sites</span>
         </div>
         {loadError ? (
           <div className={s.empty}>{loadError}</div>
@@ -243,21 +252,26 @@ export function StockView() {
           const since = differenceInCalendarDays(today, parseISO(it.status_since));
           const price = priceOf(it, data);
           // Needs attention: a ladder step due (the next stage's colour) or a warehouse shipping bill to type (gold).
-          const due = (it.status === "live" && liveInfo(it, data).dueIn <= 0) || it.wh_ship_due || toTakeDown(it);
+          const draft = hasDraft(it), due = (it.status === "live" && liveInfo(it, data).dueIn <= 0) || it.wh_ship_due || toTakeDown(it) || draft;
           const upOn = data.up.filter((u) => u.item_id === it.id).length;
           return (
-            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": it.wh_ship_due || toTakeDown(it) ? "#e8c547" : NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} title={it.wh_ship_due ? "Shipping to the warehouse due" : toTakeDown(it) ? "Still live elsewhere: take it down" : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
+            <div key={it.id} className={cx(s.r, s.click, due && s.due)} style={due ? ({ "--g": it.wh_ship_due || toTakeDown(it) || draft ? "#e8c547" : NEXT_COLOUR[it.stage ?? ""] } as React.CSSProperties) : undefined} title={it.wh_ship_due ? "Shipping to the warehouse due" : toTakeDown(it) ? "Still live elsewhere: take it down" : draft ? "Drafted: upload it" : undefined} role="button" tabIndex={0} onClick={() => setOpenItem(it.id)} onKeyDown={(e) => { if (e.key === "Enter") setOpenItem(it.id); }}>
               {/* Generate: a tick to generate several in one go (not while it's generating) */}
               {filter === "Generate" && !q && it.status === "generate" && genState(it, data).state !== "generating" ? (
                 <button className={s.rtick} aria-pressed={picked.has(it.id)} aria-label={`Select ${it.name}`}
                   onClick={(e) => { e.stopPropagation(); setPicked((p) => { const n = new Set(p); n.has(it.id) ? n.delete(it.id) : n.add(it.id); return n; }); }}>
                   <span className={s.box} />
                 </button>
-              ) : <span />}
+              ) : ticks ? <span /> : null}
               <span className={cx(s.mono, s.id)}>{it.sku || it.code}</span>
-              <span className={s.nm}><span className={s.nmt}>{it.name}</span><PiecePill item={it} /></span>
+              <span className={s.nm}><span className={s.nmt}>{it.name}</span></span>
+              {/* Batch: the batch, and which piece of a bundle beside it; on Live the batch alone */}
+              <span className={cx(s.pc, (it.status === "live" || it.status === "taken_down") && s.solo)}>
+                <span>{batch && <BatchTag batch={batch} data={data} />}</span>
+                {it.status !== "live" && it.status !== "taken_down" && <span><PiecePill item={it} /></span>}
+              </span>
               <span className={s.st}><StatusChip status={it.status} item={REMOVED.includes(it.status) ? it : undefined} /></span>
-              <span className={s.info}>{binView ? <span className={s.sub} style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{whyOf(it) ?? "—"}</span> : infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>
+              {!noInfo && <span className={s.info}>{binView ? <span className={s.sub} style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{whyOf(it) ?? "—"}</span> : infoFor(it, batch, data, data.categories.find((c) => c.id === it.category_id)?.name)}</span>}
               <span className={s.since} title={`${since} days in ${REMOVED.includes(it.status) ? exitLabel(it) : STATUS_LABEL[it.status]}`}>{since}d</span>
               {/* an order's "~£" price is an estimate: grey, like the panel's headline (Eryk, 26 Nov) */}
               <span className={s.pr}>{binView ? (lossOf(it) ? <span style={{ color: "#fca5a5" }}>−{gbp(lossOf(it))}</span> : <span className={s.dash}>—</span>) : price == null ? <span className={s.dash}>—</span> : price.startsWith("~") ? <span className={s.est}>{price}</span> : price}</span>
@@ -329,7 +343,7 @@ export function StockView() {
         <PhotoFolderDialog folder={folderAsk} onClose={() => setFolderAsk(null)} onReady={(dir) => { setFolderAsk(null); setInboxDir(dir); }} />
       )}
       {data && inboxDir && (
-        <PhotoInbox dir={inboxDir} data={data} onClose={() => setInboxDir(null)} onSorted={(msg) => { setInboxDir(null); setToast(msg); refresh(); }} />
+        <PhotoInbox dir={inboxDir} data={data} preItemId={inboxPre} onClose={() => setInboxDir(null)} onSorted={(msg) => { setInboxDir(null); setToast(msg); refresh(); }} />
       )}
 
       {adding && data && (

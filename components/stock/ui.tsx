@@ -19,6 +19,8 @@ export function StatusChip({ status, item }: { status: StockItem["status"]; item
 
 /** A bundle piece's place in its order, e.g. "2 of 3" (Eryk, 27 Nov). Nothing for a single item. */
 export function PiecePill({ item }: { item: StockItem }) {
+  // A free extra (Eryk, 14 Dec): a Free pill, only as wide as the word.
+  if (item.free) return <span className={cx(s.chip, s.ppill, s.fr)} style={{ "--c": "#8a8f98" } as React.CSSProperties}>Free</span>;
   if (item.pieces <= 1) return null;
   return <span className={cx(s.chip, s.ppill)} style={{ "--c": "#8a8f98" } as React.CSSProperties}>{item.piece} of {item.pieces}</span>;
 }
@@ -27,10 +29,10 @@ export function BatchPill({ n, label }: { n: number; label?: string }) {
   return <span className={s.chip} style={cvar(batchColour(n))}>{label ?? n}</span>;
 }
 
-/** A batch as source + number (Eryk, 29 Nov): the source pill keeps its colour and one width, so the numbers line up. */
+/** A batch (Eryk, 13 Dec): just its number, coloured by its source (Fleek yellow, Neokyo blue…). Hover says which. */
 export function BatchTag({ batch, data }: { batch: StockBatch; data: Pick<StockData, "settings"> }) {
   const src = sourceOf(batch, data);
-  return <span className={s.bpw}><span className={cx(s.chip, s.spill)} style={cvar(src.colour)}>{src.name}</span><BatchPill n={batch.number} /></span>;
+  return <span className={cx(s.chip, s.bnum)} style={cvar(src.colour)} title={`${src.name} batch ${batch.number}`} aria-label={`${src.name} batch ${batch.number}`}>{batch.number}</span>;
 }
 
 const BATCH_CHIP: Record<StockBatch["status"], { label: string; colour: string; cls?: string }> = {

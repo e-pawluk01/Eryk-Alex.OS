@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { subMonths } from "date-fns";
 import { getMonthlyAnalytics } from "@/lib/sheets";
+import { withAppSales } from "@/lib/app-sales";
 import { WorkSession, SESSIONS_CHANGED_EVENT } from "@/lib/work-sessions";
 import {
   fetchMonthSessions, fetchHoursBetween, fetchFirstSessionAt, comparisonWindow, fetchRecentMonths,
@@ -32,14 +33,15 @@ export function useAnalyticsData() {
       const span = comparisonWindow(now);
       const [sheetsResult, sessionsResult, prevSalesResult, prevHoursResult, firstSessionResult, recentResult, month1, month2] =
         await Promise.all([
-          getMonthlyAnalytics(),
+          // Sheet (old stock) + the stock app's sales (new stock), for now (Eryk, 21 Dec)
+          getMonthlyAnalytics().then((r) => withAppSales(r, now)),
           fetchMonthSessions(now),
-          getMonthlyAnalytics(span.cutoff.toISOString(), span.soldBy),
+          getMonthlyAnalytics(span.cutoff.toISOString(), span.soldBy).then((r) => withAppSales(r, span.cutoff, span.soldBy)),
           fetchHoursBetween(span.start, span.end),
           fetchFirstSessionAt(),
           fetchRecentMonths(5),
-          getMonthlyAnalytics(subMonths(now, 1).toISOString()),
-          getMonthlyAnalytics(subMonths(now, 2).toISOString()),
+          getMonthlyAnalytics(subMonths(now, 1).toISOString()).then((r) => withAppSales(r, subMonths(now, 1))),
+          getMonthlyAnalytics(subMonths(now, 2).toISOString()).then((r) => withAppSales(r, subMonths(now, 2))),
         ]);
 
       if (sheetsResult.error) setError(sheetsResult.error);
