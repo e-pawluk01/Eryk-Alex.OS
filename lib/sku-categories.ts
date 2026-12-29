@@ -1,5 +1,5 @@
 // Resale category -> 2-letter SKU code. Pure data, safe to import anywhere
-// (client or server). Server-side SKU generation lives in lib/sku.ts.
+// (client or server). Stock makes the SKUs, in the database (generate_next_sku).
 export const SKU_CATEGORIES: { name: string; code: string }[] = [
   { name: "Outerwear", code: "OU" },
   { name: "Jumpers & Sweaters", code: "JU" },
@@ -17,5 +17,3 @@ export const SKU_CATEGORIES: { name: string; code: string }[] = [
   { name: "Bags", code: "BA" },
   { name: "Accessories", code: "AS" },
 ];
-
-export const SKU_CODE_BY_NAME = new Map(SKU_CATEGORIES.map((c) => [c.name, c.code]));

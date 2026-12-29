@@ -58,12 +58,3 @@ export function cell(row: unknown[] | undefined, cols: ColumnMap, key: ColumnKey
   const i = cols[key];
   return i === undefined || !row ? "" : String(row[i] ?? "").trim();
 }
-
-/** Spreadsheet column letter for a 0-based index (0 → A, 26 → AA). */
-export function columnLetter(index: number): string {
-  let s = "";
-  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
-    s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  }
-  return s;
-}

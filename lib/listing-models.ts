@@ -1,5 +1,5 @@
-// The AI models the Listings panel can pick from, by their OpenRouter ids.
-// Shared by the dropdown and the API route, so the route only ever sends a
+// The AI models Stock can write listings with (Settings → Listings), by their OpenRouter ids.
+// Shared by the setting and the API route, so the route only ever sends a
 // model that's on this list.
 export const LISTING_MODELS = [
   { id: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro" },

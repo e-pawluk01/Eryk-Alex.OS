@@ -3,7 +3,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { supabase } from "@/lib/supabase";
 import { Task, Event, Topic, ContextType } from "@/lib/types";
-import { useGlobalContext, DomainType } from "@/components/global-context";
+import { useGlobalContext } from "@/components/global-context";
 import { ContextTag } from "@/components/ui/context-tag";
 import { TaskItem } from "@/components/task-item";
 import { TaskDetailsPanel } from "@/components/task-details-panel";
@@ -15,7 +15,7 @@ import { ActiveSessionWidget } from "@/components/active-session-widget";
 import { NewTaskDialog } from "@/components/new-task-dialog";
 import { NewTopicDialog } from "@/components/new-topic-dialog";
 import { TopicItem } from "@/components/topic-item";
-import { WorkUpcoming } from "@/components/work-upcoming";
+import { AddTaskButton } from "@/components/add-task-button";
 import { useStudy } from "@/components/study/use-study";
 import { UpcomingStrip } from "@/components/study/upcoming-strip";
 import { DeadlinesView } from "@/components/study/deadlines-view";
@@ -29,29 +29,11 @@ import { TagsProvider } from "@/components/tags/tags";
 import { ModuleDot } from "@/components/study/bits";
 import { rolloverTasks } from "@/lib/task-rollover";
 import { startOfDay, addDays, isSameDay, format, parseISO, differenceInDays } from "date-fns";
-import { Plus } from "lucide-react";
-
-/** The round + at the end of a task list's name line (Work and Study alike). */
-function AddTaskButton({ name }: { name: string }) {
-  return (
-    <div title={`Add to ${name}`} className="w-8 h-8 rounded-full border border-dashed border-white/10 hover:border-white/30 hover:bg-white/5 text-white/40 hover:text-white transition-all flex items-center justify-center shrink-0">
-      <Plus className="w-4 h-4" />
-    </div>
-  );
-}
-
-// Work's Today columns: how many open tasks show before "+ N more".
-const TASK_CAP = 6;
-const LIST_LINK = "self-start px-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-white transition-colors";
 
 export default function Home() {
   const { currentDomain, userEmail } = useGlobalContext();
 
   const userContextName = (userEmail === "alexandra.ap.archive@gmail.com" ? "Alex" : "Eryk") as ContextType;
-  const DOMAIN_MAP: Record<DomainType, ContextType[]> = useMemo(() => ({
-    WORK: ["Eryk", "Alex"],
-    STUDY: [userContextName as ContextType],
-  }), [userContextName]);
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
@@ -60,14 +42,10 @@ export default function Home() {
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   
   const [showAnalytics, setShowAnalytics] = useState(false);
-  // The new Stock page (Work only). Runs alongside the sheet; only one of Analytics / Stock is open.
-  const [showStock, setShowStock] = useState(false);
   // Which Study page is open from the side tabs (null = Study home).
   const [studyPage, setStudyPage] = useState<"analytics" | "deadlines" | "materials" | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date>(startOfDay(new Date()));
-  // Per Work column: the full list opened ("+ N more") and the Done fold opened.
-  const [openLists, setOpenLists] = useState<Record<string, { all?: boolean; done?: boolean }>>({});
 
 
   // Work is shared; Study belongs to whoever is logged in. Only that person's
@@ -265,15 +243,10 @@ export default function Home() {
     await supabase.from("events").delete().eq("id", id);
   };
 
+  // Study home's tasks.
   const filteredTasks = useMemo(() => {
-    const valid = DOMAIN_MAP[currentDomain];
-    return tasks.filter(t => valid.includes(t.context) && (t.domain || "WORK") === currentDomain);
-  }, [tasks, currentDomain]);
-
-  const filteredEvents = useMemo(() => {
-    const valid = DOMAIN_MAP[currentDomain];
-    return events.filter(e => valid.includes(e.context) && (e.domain || "WORK") === currentDomain);
-  }, [events, currentDomain]);
+    return tasks.filter(t => t.context === userContextName && t.domain === "STUDY");
+  }, [tasks, userContextName]);
 
   // Tasks mapped for the rail
   const topLevelTasks = filteredTasks.filter(t => !t.parent_id);
@@ -321,23 +294,18 @@ export default function Home() {
       <StudyClock study={study} music={music} visible={currentDomain === "STUDY"} />
       <MusicPlayer music={music} />
       <LectureReminder events={events} />
-      {currentDomain === "WORK" && showStock ? (
-        <StockView />
-      ) : currentDomain === "WORK" && showAnalytics ? (
-        <AnalyticsView />
-      ) : currentDomain === "STUDY" && studyPage === "analytics" ? (
+      {currentDomain === "WORK" ? (
+        // Work's home is Stock (the old one is in components/archive/work-home.tsx).
+        showAnalytics ? <AnalyticsView /> : <StockView />
+      ) : studyPage === "analytics" ? (
         <StudyAnalyticsView study={study} />
-      ) : currentDomain === "STUDY" && studyPage === "deadlines" ? (
+      ) : studyPage === "deadlines" ? (
         <DeadlinesView study={study} />
-      ) : currentDomain === "STUDY" && studyPage === "materials" ? (
+      ) : studyPage === "materials" ? (
         <MaterialsView study={study} />
       ) : (
         <>
-      {currentDomain === "STUDY" ? (
-        <UpcomingStrip study={study} events={events} onSelectEvent={setSelectedEvent} />
-      ) : (
-        <WorkUpcoming tasks={tasks} events={filteredEvents} me={userContextName} onSelectTask={setSelectedTask} onSelectEvent={setSelectedEvent} />
-      )}
+      <UpcomingStrip study={study} events={events} onSelectEvent={setSelectedEvent} />
 
       {/* WEEK SECTION */}
       <section className="flex flex-col gap-4">
@@ -368,13 +336,11 @@ export default function Home() {
                 
                 {/* Text Indicator */}
                 <div className="mt-3 flex flex-col gap-1 w-full items-center justify-end h-8">
-                  {currentDomain === "STUDY" && (
-                    <span className="flex gap-1 h-2">
-                      {study.deadlines.filter(d => !d.done && isSameDay(parseISO(d.cutoff_on), date)).map(d => (
-                        <ModuleDot key={d.id} module={study.modules.find(m => m.id === d.module_id)} />
-                      ))}
-                    </span>
-                  )}
+                  <span className="flex gap-1 h-2">
+                    {study.deadlines.filter(d => !d.done && isSameDay(parseISO(d.cutoff_on), date)).map(d => (
+                      <ModuleDot key={d.id} module={study.modules.find(m => m.id === d.module_id)} />
+                    ))}
+                  </span>
                   {taskCount > 0 ? (
                     <span className={`text-[10px] font-medium ${isSelected ? "text-white" : "text-primary/70"}`}>{taskCount} task{taskCount > 1 ? 's' : ''}</span>
                   ) : (
@@ -396,142 +362,77 @@ export default function Home() {
         </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            {currentDomain === "WORK" ? (
-              DOMAIN_MAP[currentDomain].map(contextName => {
-                const contextTasks = selectedDayTasks.filter(t => t.context === contextName || (t.is_joint && ['Eryk', 'Alex'].includes(contextName)));
-                // Ticked tasks leave the list for the Done fold; long lists stop at
-                // TASK_CAP with a "+ N more" to open the rest.
-                const todo = contextTasks.filter(t => t.status !== "done");
-                const doneTasks = contextTasks.filter(t => t.status === "done");
-                const open = openLists[contextName] ?? {};
-                const shown = open.all ? todo : todo.slice(0, TASK_CAP);
-                const renderTask = (task: Task) => (
-                  <TaskItem
-                    key={task.id}
-                    task={task}
-                    onToggleStatus={handleToggleStatus}
+            {/* Column 1: Study Tasks */}
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs uppercase tracking-widest text-muted-foreground font-semibold">Study Tasks</h3>
+                <div className="h-px bg-border flex-1" />
+                <NewTaskDialog 
+                  contextName={userContextName as ContextType} 
+                  selectedDateString={format(selectedDate, "yyyy-MM-dd")} 
+                  onTaskAdded={handleAddTask} 
+                  domain={currentDomain}
+                  trigger={<AddTaskButton name={userContextName} />}
+                />
+              </div>
+              
+              <div className="flex flex-col gap-2">
+                {selectedDayTasks.filter(t => t.context === userContextName).map(task => (
+                  <TaskItem 
+                    key={task.id} 
+                    task={task} 
+                    onToggleStatus={handleToggleStatus} 
                     onSelect={() => setSelectedTask(task)}
                     onUpdate={handleUpdateTask}
                   />
-                );
-                const toggleOpen = (key: "all" | "done") =>
-                  setOpenLists(prev => ({ ...prev, [contextName]: { ...prev[contextName], [key]: !prev[contextName]?.[key] } }));
+                ))}
+              </div>
+            </div>
 
-                return (
-                  <div key={contextName} className="flex flex-col gap-4">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-xs uppercase tracking-widest text-muted-foreground font-semibold">{contextName}</h3>
-                      <div className="h-px bg-border flex-1" />
-                      <NewTaskDialog 
-                        contextName={contextName} 
-                        selectedDateString={format(selectedDate, "yyyy-MM-dd")} 
-                        onTaskAdded={handleAddTask} 
-                        domain={currentDomain}
-                        trigger={<AddTaskButton name={contextName} />}
-                      />
-                    </div>
-                    
-                    <div className="flex flex-col gap-2">
-                      {shown.map(renderTask)}
-                    </div>
+            {/* Column 2: Revisions (Spaced Repetition) */}
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs uppercase tracking-widest text-muted-foreground font-semibold">Revisions</h3>
+                <div className="h-px bg-border flex-1" />
+              </div>
+              
+              <div className="flex flex-col gap-2">
+                {/* Due Today (Capped at 3) */}
+                {dueTopics.slice(0, 3).map(topic => (
+                  <TopicItem key={topic.id} topic={topic} onUpdate={handleUpdateTopic} onDelete={handleDeleteTopic} />
+                ))}
+                
+                {dueTopics.length > 3 && (
+                  <div className="text-center py-2 text-[10px] uppercase tracking-widest text-muted-foreground/50 border border-dashed border-border rounded-lg">
+                    + {dueTopics.length - 3} more in queue
+                  </div>
+                )}
+                
+                {dueTopics.length === 0 && upcomingTopics.length > 0 && (
+                  <div className="text-center py-4 text-[10px] uppercase tracking-widest text-muted-foreground border border-dashed border-border rounded-lg">
+                    No revisions due today
+                  </div>
+                )}
 
-                    {todo.length > TASK_CAP && (
-                      <button type="button" onClick={() => toggleOpen("all")} className={LIST_LINK}>
-                        {open.all ? "Show less" : `+ ${todo.length - TASK_CAP} more`}
-                      </button>
-                    )}
-
-                    {doneTasks.length > 0 && (
-                      <>
-                        <button type="button" onClick={() => toggleOpen("done")} className={LIST_LINK}>
-                          Done · {doneTasks.length}
-                        </button>
-                        {open.done && (
-                          <div className="flex flex-col gap-2">
-                            {doneTasks.map(renderTask)}
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })
-            ) : (
-              // STUDY Layout
-              <>
-                {/* Column 1: Study Tasks */}
-                <div className="flex flex-col gap-4">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xs uppercase tracking-widest text-muted-foreground font-semibold">Study Tasks</h3>
-                    <div className="h-px bg-border flex-1" />
-                    <NewTaskDialog 
-                      contextName={userContextName as ContextType} 
-                      selectedDateString={format(selectedDate, "yyyy-MM-dd")} 
-                      onTaskAdded={handleAddTask} 
-                      domain={currentDomain}
-                      trigger={<AddTaskButton name={userContextName} />}
-                    />
-                  </div>
-                  
-                  <div className="flex flex-col gap-2">
-                    {selectedDayTasks.filter(t => t.context === userContextName).map(task => (
-                      <TaskItem 
-                        key={task.id} 
-                        task={task} 
-                        onToggleStatus={handleToggleStatus} 
-                        onSelect={() => setSelectedTask(task)}
-                        onUpdate={handleUpdateTask}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                {/* Column 2: Revisions (Spaced Repetition) */}
-                <div className="flex flex-col gap-4">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xs uppercase tracking-widest text-muted-foreground font-semibold">Revisions</h3>
-                    <div className="h-px bg-border flex-1" />
-                  </div>
-                  
-                  <div className="flex flex-col gap-2">
-                    {/* Due Today (Capped at 3) */}
-                    {dueTopics.slice(0, 3).map(topic => (
+                {/* Upcoming Overview */}
+                {upcomingTopics.length > 0 && (
+                  <div className="mt-4 flex flex-col gap-2 opacity-50 grayscale hover:grayscale-0 transition-all duration-500">
+                    <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-semibold px-2">Upcoming</span>
+                    {upcomingTopics.slice(0, 5).map(topic => (
                       <TopicItem key={topic.id} topic={topic} onUpdate={handleUpdateTopic} onDelete={handleDeleteTopic} />
                     ))}
-                    
-                    {dueTopics.length > 3 && (
-                      <div className="text-center py-2 text-[10px] uppercase tracking-widest text-muted-foreground/50 border border-dashed border-border rounded-lg">
-                        + {dueTopics.length - 3} more in queue
-                      </div>
-                    )}
-                    
-                    {dueTopics.length === 0 && upcomingTopics.length > 0 && (
-                      <div className="text-center py-4 text-[10px] uppercase tracking-widest text-muted-foreground border border-dashed border-border rounded-lg">
-                        No revisions due today
-                      </div>
-                    )}
-
-                    {/* Upcoming Overview */}
-                    {upcomingTopics.length > 0 && (
-                      <div className="mt-4 flex flex-col gap-2 opacity-50 grayscale hover:grayscale-0 transition-all duration-500">
-                        <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-semibold px-2">Upcoming</span>
-                        {upcomingTopics.slice(0, 5).map(topic => (
-                          <TopicItem key={topic.id} topic={topic} onUpdate={handleUpdateTopic} onDelete={handleDeleteTopic} />
-                        ))}
-                      </div>
-                    )}
-
-                    <NewTopicDialog 
-                      contextName={userContextName as ContextType}
-                      onTopicAdded={handleAddTopic}
-                    />
                   </div>
-                </div>
-              </>
-            )}
+                )}
+
+                <NewTopicDialog 
+                  contextName={userContextName as ContextType}
+                  onTopicAdded={handleAddTopic}
+                />
+              </div>
+            </div>
           </div>
       </section>
-      {currentDomain === "STUDY" && <WorkingThrough study={study} />}
+      <WorkingThrough study={study} />
       </>
       )}
       {/* Slide-over panel */}
@@ -560,10 +461,8 @@ export default function Home() {
         onAddEvent={handleAddEvent}
         onSelectTask={setSelectedTask}
         onSelectEvent={setSelectedEvent}
-        onAnalyticsToggle={() => { setShowAnalytics(!showAnalytics); setShowStock(false); }}
+        onAnalyticsToggle={() => setShowAnalytics(!showAnalytics)}
         showAnalytics={showAnalytics}
-        onStockToggle={() => { setShowStock(!showStock); setShowAnalytics(false); }}
-        showStock={showStock}
         studyPage={studyPage}
         onStudyPageToggle={page => setStudyPage(studyPage === page ? null : page)}
       />
