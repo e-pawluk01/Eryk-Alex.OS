@@ -3,6 +3,10 @@
 
 export const PLACEHOLDERS = ["title", "description", "brand", "size", "condition", "sku", "measurements", "item type", "tags"] as const;
 
+// Platforms that use another platform's title and description as they are, instead of being written by the AI
+// (Eryk, 30 Dec: Depop copies Vinted for now). Remove the entry to have Depop written on its own again.
+export const LISTING_COPIES: Record<string, string> = { Depop: "Vinted" };
+
 export const DEFAULT_FORMAT: Record<string, string> = {
   Vinted: `{title}
 
