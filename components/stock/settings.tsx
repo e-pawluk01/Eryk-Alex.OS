@@ -15,7 +15,7 @@ import {
 } from "@/lib/stock";
 import { LISTING_MODELS } from "@/lib/listing-models";
 import { DEFAULT_STYLE } from "@/lib/listing-ai";
-import { formatFor, PLACEHOLDERS } from "@/lib/listing-templates";
+import { formatFor, LISTING_COPIES, PLACEHOLDERS } from "@/lib/listing-templates";
 import { ModalHead, cx, cvar } from "./ui";
 import s from "./stock.module.css";
 
@@ -59,7 +59,7 @@ export function SettingsDialog({ data, onClose, onSaved }: { data: StockData; on
     ["listings", "Listings", <Sparkles key="i" />, "AI model, prompts", <>
       <ModelRow data={data} onSaved={onSaved} />
       <span className={cx(s.lbl, s.sgl)}>Prompts</span>
-      {data.platforms.map((p) => row(p.name, p.prompt || DEFAULT_STYLE[p.name] ? "" : "Not set", () => open({ k: "prompt", p })))}
+      {data.platforms.map((p) => row(p.name, data.platforms.some((x) => x.name === LISTING_COPIES[p.name]) ? `Same as ${LISTING_COPIES[p.name]}` : p.prompt || DEFAULT_STYLE[p.name] ? "" : "Not set", () => open({ k: "prompt", p })))}
     </>],
     ["selling", "Selling", <Tag key="i" />, "Platforms, pricing", <>
       {row("Platforms", data.platforms.map((p) => p.name).join(", "), () => open({ k: "platforms" }))}
