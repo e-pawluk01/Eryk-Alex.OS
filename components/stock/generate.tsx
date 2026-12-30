@@ -1,6 +1,6 @@
 "use client";
 
-// The Listing pop-up (mockup modal 'listing'): what the AI wrote, per platform. After generating several
+// The Listing pop-up (mockup modal 'listing'): the title and description the AI wrote. After generating several
 // items it steps through them ("Generated · 2 of 5", Next). Title and description each have a copy button.
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -34,20 +34,15 @@ export function ListingDialog({ ids, data, onClose, onCopied }: { ids: string[];
   );
 }
 
-/** A listing's platforms, title and description, each with a copy button (the pop-up and the item's Listing tab). */
+/** The listing's title and description, each with a copy button (the pop-up and the item's Listing tab).
+ *  One text for every platform, Vinted's: Depop copies it (LISTING_COPIES), so there's nothing to pick (Eryk, 30 Dec). */
 export function ListingBody({ rows, onCopied }: { rows: StockListing[]; onCopied: (msg: string) => void }) {
   const ok = rows.filter((l) => !l.failed);
-  const [pf, setPf] = useState<string | null>(null);
-  const cur = ok.find((l) => l.platform === pf) ?? ok[0];
+  const cur = ok.find((l) => l.platform === "Vinted") ?? ok[0];
   const copy = (what: string, text: string | null) => { navigator.clipboard?.writeText(text ?? "").then(() => onCopied(`${what} copied`), () => onCopied("Couldn't copy")); };
   if (!cur) return <span className={s.sub}>Nothing was written for this item.</span>;
   return (
     <>
-      <div className={s.seg} role="radiogroup" aria-label="Platform">
-        {ok.map((l) => (
-          <button key={l.platform} role="radio" aria-checked={l === cur} className={l === cur ? s.on : undefined} onClick={() => setPf(l.platform)}>{l.platform}</button>
-        ))}
-      </div>
       <div className={s.fo}>
         <span className={s.lbl}>Title</span>
         <div className={s.cpw}>
